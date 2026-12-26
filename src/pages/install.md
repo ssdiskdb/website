@@ -16,7 +16,7 @@ You need [Docker](https://docs.docker.com/get-docker/).
 ```bash
 mkdir ssdiskdb && cd ssdiskdb
 curl -fsSLO https://raw.githubusercontent.com/manojgowdain/ssdiskdb/main/docker/docker-compose.yml
-echo "SSDISKDB_VERSION=1.0.0" > .env
+echo "SSDISKDB_VERSION=1.0.1" > .env
 docker compose up -d
 ```
 

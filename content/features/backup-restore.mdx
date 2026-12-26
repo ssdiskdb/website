@@ -30,7 +30,7 @@ A backup reads the database through one LevelDB iterator. LevelDB pins an iterat
 A backup holds keys, values and their expiry, and also job queues, consumer groups, locks and leader elections. A job that was running when the backup was taken counts that run as a failed attempt once its lease has passed.
 
 :::warning Server 1.0.0 leaves queues out
-Backups and exports made by server **1.0.0** do not contain queues, consumer groups, locks or leader elections, and a restore that replaces data removes the ones on the server. This is fixed in the release after 1.0.0. Backups made by the fixed server that contain these records are refused by 1.0.0 and 0.5.
+Backups and exports made by server **1.0.0** do not contain queues, consumer groups, locks or leader elections, and a restore that replaces data removes the ones on the server. This is fixed in **1.0.1**: update the server, then take a new backup. Backups made by 1.0.1 that contain these records are refused by 1.0.0 and 0.5.
 :::
 
 Dashboard accounts, allowed servers and the bucket connection live in a separate settings file and are not part of it.
