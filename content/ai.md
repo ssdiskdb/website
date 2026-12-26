@@ -1,17 +1,15 @@
 ---
-title: "SSDiskDB Integration Guide for AI Coding Agents"
+title: "Node.js Integration Guide for AI Coding Agents"
 description: "Instructions for AI coding agents integrating SSDiskDB into a Node.js project: install, connection modes, setup code, cache-aside, API cheat sheet and rules."
 keywords: ["SSDiskDB AI agent","SSDiskDB integration guide","llms.txt SSDiskDB","integrate SSDiskDB","SSDiskDB cache-aside","Node.js SSD cache"]
 slug: /ai/
 sidebar_position: 1.5
-sidebar_label: "For AI agents"
+sidebar_label: "For AI agents (Node.js)"
 ---
 
-This page is written for AI coding agents (Claude Code, Cursor, Copilot and others). Point your agent at it:
-
-```text
-Read https://ssdiskdb.manojgowda.in/docs/ai/ and integrate SSDiskDB into this project.
-```
+:::tip Start with [SSDiskDB for AI agents](/ai/)
+It is shorter and covers every language. This page is the longer guide for Node.js with version 0.5, which can also run the database inside your program.
+:::
 
 It contains everything needed to add SSDiskDB to a Node.js project correctly. The full details are in the [reference](/docs/reference/) and the [API reference](/docs/api/). A short index for tools lives at [/llms.txt](https://ssdiskdb.manojgowda.in/llms.txt).
 

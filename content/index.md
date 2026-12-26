@@ -38,4 +38,4 @@ Everything about SSDiskDB is here: the server, every language, the dashboard and
 | upgrade from 0.5 to 1.0 | [Upgrade guide](/docs/guides/upgrade-to-1-0/) |
 | solve a problem | [Troubleshooting](/docs/troubleshooting/) and [questions](/docs/questions/) |
 
-Using an AI coding assistant? Give it the [guide for AI agents](/docs/ai/).
+Using an AI coding assistant? Give it the [guide for AI agents](/ai/).

@@ -157,6 +157,7 @@ const config: Config = {
             { label: "Install", to: "/install/" },
             { label: "Languages", to: "/languages/" },
             { label: "Documentation", to: "/docs/" },
+            { label: "For AI agents", to: "/ai/" },
             { label: "API reference", to: "/docs/api/" },
             { label: "JavaScript docs", href: "https://ssdiskdb.js.org/" },
             { label: "Blog", to: "/blog/" },

@@ -55,7 +55,7 @@ To try 1.0, use its [Docker preview](/docs/guides/install-1-0/).
 | npm package | [`@manojgowdain/ssdiskdb`](https://www.npmjs.com/package/@manojgowdain/ssdiskdb) |
 | JSR package | [`@manojgowdain/ssdiskdb`](https://jsr.io/@manojgowdain/ssdiskdb) |
 | Licence | Apache-2.0 |
-| Guide for AI coding agents | [/ai/](/docs/ai/) |
+| Guide for AI coding agents | [/ai/](/ai/) |
 
 ## What it is not {#not}
 
