@@ -339,7 +339,8 @@ from 0.5, with the account, its role, the time and the address it came from.
 Filter by account or by kind and choose **Show older** for earlier entries.
 It reads the dashboard's own database, so it also works while connected to a
 remote server. Applications that change data with their own API key are not
-listed: their requests do not pass through the dashboard. The same entries
+listed: their requests do not pass through the dashboard. Operations that only
+read are not listed either; one that writes shows its name, such as "Ran queuePause". The same entries
 are at `GET /api/audit` ([reference](/docs/reference/#administration-endpoints)).
 
 ### Roles {#roles}

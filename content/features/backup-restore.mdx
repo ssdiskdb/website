@@ -27,7 +27,13 @@ Most people want managed backups: the step-by-step guide is [Back up to S3, R2 o
 
 A backup reads the database through one LevelDB iterator. LevelDB pins an iterator to the snapshot that existed when it was created, so the backup is a single point in time even while writes continue. Live database files are never copied. Derived indexes (TTL and sorted-set index rows) are not stored; restore rebuilds them. Records that have already expired are skipped.
 
-A backup holds keys, values and their expiry. Dashboard accounts, allowed servers and the bucket connection live in a separate settings file and are not part of it.
+A backup holds keys, values and their expiry, and also job queues, consumer groups, locks and leader elections. A job that was running when the backup was taken counts that run as a failed attempt once its lease has passed.
+
+:::warning Server 1.0.0 leaves queues out
+Backups and exports made by server **1.0.0** do not contain queues, consumer groups, locks or leader elections, and a restore that replaces data removes the ones on the server. This is fixed in the release after 1.0.0. Backups made by the fixed server that contain these records are refused by 1.0.0 and 0.5.
+:::
+
+Dashboard accounts, allowed servers and the bucket connection live in a separate settings file and are not part of it.
 
 ## Managed backups {#managed}
 
@@ -204,7 +210,7 @@ Exports are JSON Lines meant for people and other tools:
 {"type":"hash","key":"user:1","field":"name","value":"Ada","expiresAt":1797206400000}
 ```
 
-Imports validate every line before writing anything.
+Queues, consumer groups, locks and leader elections have the types `queue`, `consumer-groups`, `lock` and `leader`. Imports validate every line before writing anything.
 
 ## Crash recovery {#recovery}
 
