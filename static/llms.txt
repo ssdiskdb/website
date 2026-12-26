@@ -1,0 +1,66 @@
+# SSDiskDB
+
+> SSDiskDB is a disk-first key-value database built on LevelDB ("Persistent Storage. Intelligent Caching."). It keeps data on SSD/NVMe, caches hot keys in RAM (LRU or LFU), and offers TTLs in milliseconds on every type, strings, hashes, lists, sets, sorted sets, streams, JSON, geospatial sets and bitmaps, atomic conditional batches, encrypted verified backups, Prometheus metrics, a CLI and a dashboard. Use it embedded in Node.js (recommended), or as a server reached from any language: an HTTP API with OpenAPI (/v1), gRPC, the Redis protocol (RESP2 and RESP3, so Redis libraries connect unchanged with redis://<server-id>:<api-key>@host:6379), and native Python and Go clients. One command installs it as a background service on Linux, macOS or Windows. Backups can be managed from the dashboard and copied to S3, R2 or any S3-compatible storage. Single node; no replication. Apache-2.0. npm and JSR package: @manojgowdain/ssdiskdb.
+
+To integrate SSDiskDB into a project, read the agent guide first: https://ssdiskdb.manojgowda.in/docs/ai/
+
+Released server: 0.5 (TypeScript, Node.js), installed with `npm install @manojgowdain/ssdiskdb@0.5`. Without `@0.5`, npm and JSR give 1.0.0, a client only. Python and Go clients: 1.0.0. Preview: 1.0, a Rust engine on Google LevelDB with a Go dashboard and CLI, server only, about 47,000 reads/s on a 4-core laptop. The Rust and Java clients are not published yet.
+
+## Start here
+
+- [SSDiskDB 1.0](https://ssdiskdb.manojgowda.in/docs/ssdiskdb-1-0/): what is new, technology, features, how to try it
+- [Benchmarks](https://ssdiskdb.manojgowda.in/docs/architecture/benchmarks/): measured speed, method and tips
+
+- [Integration guide for AI agents](https://ssdiskdb.manojgowda.in/docs/ai/): modes, install, setup code, cache-aside, API cheat sheet, rules
+- [What is SSDiskDB?](https://ssdiskdb.manojgowda.in/docs/questions/what-is-ssdiskdb/): product overview, who it is for, how it differs from Redis
+- [Reference](https://ssdiskdb.manojgowda.in/docs/reference/): every option, method, CLI command and limit
+- [API reference](https://ssdiskdb.manojgowda.in/docs/api/): all 94 operations over HTTP, gRPC, Redis, the CLI and in Node.js, Python and Go
+- [Install](https://ssdiskdb.manojgowda.in/docs/guides/how-to-install-ssdiskdb/): npm, Deno/JSR, install scripts with a background service, Docker
+- [Commands A–Z](https://ssdiskdb.manojgowda.in/docs/commands/): one page per operation (89), examples in every language with real answers
+- [How-to recipes](https://ssdiskdb.manojgowda.in/docs/how-to/): rate limiting, leaderboards, job queues, sessions, unique visitors and event logs in Node.js, Python and Go
+- Language hubs: [Go](https://ssdiskdb.manojgowda.in/go/), [Python](https://ssdiskdb.manojgowda.in/python/), [Node.js](https://ssdiskdb.manojgowda.in/nodejs/), [Bun](https://ssdiskdb.manojgowda.in/bun/), [Deno](https://ssdiskdb.manojgowda.in/deno/)
+- [Get started in Python](https://ssdiskdb.manojgowda.in/docs/guides/get-started-python/) and [in Go](https://ssdiskdb.manojgowda.in/docs/guides/get-started-go/): server to working program in five minutes
+- Every docs page with code has Node.js, Python and Go tabs; add `?lang=python` or `?lang=go` to a URL to open that language
+
+## Docs
+
+- [Node.js native API](https://ssdiskdb.manojgowda.in/docs/sdks/nodejs/)
+- [Python client](https://ssdiskdb.manojgowda.in/docs/sdks/python/): `pip install ssdiskdb` (https://pypi.org/project/ssdiskdb/)
+- [Go client](https://ssdiskdb.manojgowda.in/docs/sdks/go/): `go get github.com/manojgowdain/ssdiskdb-go` (https://pkg.go.dev/github.com/manojgowdain/ssdiskdb-go)
+- [HTTP API (/v1, OpenAPI)](https://ssdiskdb.manojgowda.in/docs/rest-api/)
+- [Run in the background](https://ssdiskdb.manojgowda.in/docs/guides/run-in-background/)
+- [Back up to S3, R2 or MinIO](https://ssdiskdb.manojgowda.in/docs/guides/backup-to-s3/)
+- [Dashboard](https://ssdiskdb.manojgowda.in/docs/dashboard/): its Connect page gives the exact URLs and code for each language, a custom domain, and HTTPS certificate upload
+- [Caching with SSDiskDB](https://ssdiskdb.manojgowda.in/docs/use-cases/caching/)
+- [In-memory cache (LRU/LFU)](https://ssdiskdb.manojgowda.in/docs/features/in-memory-cache/)
+- [TTL and expiration](https://ssdiskdb.manojgowda.in/docs/features/ttl-expiration/)
+- [Sorted sets](https://ssdiskdb.manojgowda.in/docs/features/sorted-sets/)
+- [Transactions: atomic() and cas()](https://ssdiskdb.manojgowda.in/docs/features/transactions/)
+- [Backup and restore](https://ssdiskdb.manojgowda.in/docs/features/backup-restore/)
+- [Storage, durability and integrity](https://ssdiskdb.manojgowda.in/docs/architecture/storage-durability/)
+- [Monitoring and Prometheus](https://ssdiskdb.manojgowda.in/docs/monitoring/)
+- [Redis compatibility](https://ssdiskdb.manojgowda.in/docs/resp/)
+- [Migrate from Redis](https://ssdiskdb.manojgowda.in/docs/guides/migrate-from-redis/)
+- [gRPC](https://ssdiskdb.manojgowda.in/docs/grpc/)
+- [Security](https://ssdiskdb.manojgowda.in/docs/security/)
+- [CLI](https://ssdiskdb.manojgowda.in/docs/cli/)
+- [Limitations](https://ssdiskdb.manojgowda.in/docs/architecture/limitations/)
+
+## Articles
+
+- [Redis alternative overview](https://ssdiskdb.manojgowda.in/ssdiskdb-vs-redis/)
+- [SSDiskDB vs Redis](https://ssdiskdb.manojgowda.in/blog/ssdiskdb-vs-redis/)
+- [Getting started](https://ssdiskdb.manojgowda.in/blog/getting-started-with-ssdiskdb/)
+- [SSDiskDB 0.5: use it from any language](https://ssdiskdb.manojgowda.in/blog/ssdiskdb-0-5-every-language/)
+- [Persistent caching in Python](https://ssdiskdb.manojgowda.in/blog/python-persistent-cache/)
+- [Go cache-aside HTTP handler](https://ssdiskdb.manojgowda.in/blog/go-cache-aside-http-handler/)
+- [Query SSDiskDB with curl](https://ssdiskdb.manojgowda.in/blog/query-ssdiskdb-with-curl/)
+- [redis-py and go-redis with SSDiskDB](https://ssdiskdb.manojgowda.in/blog/redis-py-and-go-redis-with-ssdiskdb/)
+- [All articles](https://ssdiskdb.manojgowda.in/blog/)
+
+## Project
+
+- [Source and issues](https://github.com/manojgowdain/ssdiskdb)
+- [npm package](https://www.npmjs.com/package/@manojgowdain/ssdiskdb)
+- [JSR package](https://jsr.io/@manojgowdain/ssdiskdb)
+- [Developer: Manoj Gowda](https://ssdiskdb.manojgowda.in/docs/developer/)

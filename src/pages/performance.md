@@ -28,4 +28,4 @@ Memory right after the start: 62 MiB for 0.5 and 10 MiB for 1.0 on Windows.
 
 An Intel i5-8265U laptop with 4 cores, 16 GB of RAM and an SSD, in normal use, in December 2026. The Linux numbers come from a Docker container on the same laptop, and the program that sent the requests shared its processor. Each number is the median of three runs, and every answer was checked.
 
-Your server will give other numbers. The [full results](https://ssdiskdb.js.org/architecture/benchmarks/) have every request, the response times and the commands to run it yourself.
+Your server will give other numbers. The [full results](/docs/architecture/benchmarks/) have every request, the response times and the commands to run it yourself.

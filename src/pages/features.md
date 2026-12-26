@@ -9,46 +9,46 @@ This page describes SSDiskDB 1.0, which is a preview. Each link opens the docume
 
 ## Data types
 
-- [Strings and counters](https://ssdiskdb.js.org/features/strings/)
-- [Hashes](https://ssdiskdb.js.org/features/hashes/), with an expiry for each field
-- [Lists](https://ssdiskdb.js.org/features/lists/), [sets](https://ssdiskdb.js.org/features/sets/) and [sorted sets](https://ssdiskdb.js.org/features/sorted-sets/)
-- [JSON documents](https://ssdiskdb.js.org/features/json/)
-- [Streams](https://ssdiskdb.js.org/features/streams/), with consumer groups
-- [Locations](https://ssdiskdb.js.org/features/geospatial/), [bitmaps](https://ssdiskdb.js.org/features/bit-operations/) and distinct counters
+- [Strings and counters](/docs/features/strings/)
+- [Hashes](/docs/features/hashes/), with an expiry for each field
+- [Lists](/docs/features/lists/), [sets](/docs/features/sets/) and [sorted sets](/docs/features/sorted-sets/)
+- [JSON documents](/docs/features/json/)
+- [Streams](/docs/features/streams/), with consumer groups
+- [Locations](/docs/features/geospatial/), [bitmaps](/docs/features/bit-operations/) and distinct counters
 
-Every key can have [its own expiry](https://ssdiskdb.js.org/features/ttl-expiration/), in milliseconds.
+Every key can have [its own expiry](/docs/features/ttl-expiration/), in milliseconds.
 
 ## Ready-made building blocks
 
-- [Job queues](https://ssdiskdb.js.org/features/job-queues/)
-- [Locks](https://ssdiskdb.js.org/features/locks/)
-- [Rate limits](https://ssdiskdb.js.org/features/rate-limiting/)
-- [Pub/Sub](https://ssdiskdb.js.org/features/publish-subscribe/) messages
-- [Transactions](https://ssdiskdb.js.org/features/transactions/): several changes happen together or not at all
+- [Job queues](/docs/features/job-queues/)
+- [Locks](/docs/features/locks/)
+- [Rate limits](/docs/features/rate-limiting/)
+- [Pub/Sub](/docs/features/publish-subscribe/) messages
+- [Transactions](/docs/features/transactions/): several changes happen together or not at all
 
 ## Storage and memory
 
-- Data is kept on [disk](https://ssdiskdb.js.org/features/persistent-storage/) and survives restarts.
-- A [memory cache](https://ssdiskdb.js.org/features/in-memory-cache/) holds the keys you read most, always within a limit.
-- [Backups](https://ssdiskdb.js.org/features/backup-restore/) run while the server works. They can be encrypted, scheduled and copied to [S3-compatible storage](https://ssdiskdb.js.org/guides/backup-to-s3/).
+- Data is kept on [disk](/docs/features/persistent-storage/) and survives restarts.
+- A [memory cache](/docs/features/in-memory-cache/) holds the keys you read most, always within a limit.
+- [Backups](/docs/features/backup-restore/) run while the server works. They can be encrypted, scheduled and copied to [S3-compatible storage](/docs/guides/backup-to-s3/).
 
 ## Ways to connect
 
 - [Client libraries](/languages/) for Node.js, Python and Go; Rust and Java come with the 1.0 release
-- [The Redis protocol](https://ssdiskdb.js.org/resp/), for the Redis library you already use
-- [HTTP](https://ssdiskdb.js.org/rest-api/) and [gRPC](https://ssdiskdb.js.org/grpc/), for everything else
+- [The Redis protocol](/docs/resp/), for the Redis library you already use
+- [HTTP](/docs/rest-api/) and [gRPC](/docs/grpc/), for everything else
 
 ## Running it
 
-- [Dashboard](https://ssdiskdb.js.org/dashboard/) in your browser
-- [Command line](https://ssdiskdb.js.org/cli/) for your computer and your servers
-- [API keys](https://ssdiskdb.js.org/security/authentication/) with permissions, and separate data for each application
-- [TLS](https://ssdiskdb.js.org/security/tls/) on every protocol
-- [Prometheus metrics](https://ssdiskdb.js.org/monitoring/) and OpenTelemetry traces
+- [Dashboard](/docs/dashboard/) in your browser
+- [Command line](/docs/cli/) for your computer and your servers
+- [API keys](/docs/security/authentication/) with permissions, and separate data for each application
+- [TLS](/docs/security/tls/) on every protocol
+- [Prometheus metrics](/docs/monitoring/) and OpenTelemetry traces
 
 ## What it does not do
 
 - Lua scripts
 - Replication or clustering; both are on the [roadmap](/roadmap/)
 
-See [all limitations](https://ssdiskdb.js.org/architecture/limitations/).
+See [all limitations](/docs/architecture/limitations/).

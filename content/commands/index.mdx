@@ -1,0 +1,197 @@
+---
+title: "SSDiskDB Commands A–Z: Every Operation"
+description: "Every SSDiskDB operation from append to zset on its own page, with examples in Node.js, Python, Go, Redis, curl, gRPC and the CLI, and the real answers."
+keywords: ["SSDiskDB commands", "SSDiskDB operations list", "SSDiskDB command reference", "Redis commands in SSDiskDB"]
+slug: /commands/
+sidebar_label: "All commands"
+sidebar_position: 1
+---
+
+{/* Written by scripts/generate-api-reference.mjs. */}
+
+Each operation has a page with its arguments, its answer, examples in every language and the operations that go with it. `unlink`, `pexpire`, `pttl`, `zrem`, `flushall` are other names for operations listed here. To see a whole data type on one page, use the [API reference](/docs/api/).
+
+## A {#a}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`append`](/docs/commands/append/) | Strings | Adds text to the end of a string, creating it if needed. |
+| [`atomic`](/docs/commands/atomic/) | Transactions | Applies several writes as one, only if every check holds. |
+
+## B {#b}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`batch`](/docs/commands/batch/) | Strings | Applies \{ type: "set", key, value, ttl \} and \{ type: "delete", key \} operations on string keys in one atomic batch. |
+| [`bitcount`](/docs/commands/bitcount/) | Bits | Counts the bits that are 1. |
+| [`bitfield`](/docs/commands/bitfield/) | Bits | Reads (GET), writes (SET) or adds to (INCRBY) single bits at given offsets. |
+| [`bitop`](/docs/commands/bitop/) | Bits | Combines keys bit by bit with AND, OR or XOR and stores the result. |
+
+## C {#c}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`cas`](/docs/commands/cas/) | Transactions | Writes a string key only if it still holds the expected value. |
+
+## D {#d}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`dbsize`](/docs/commands/dbsize/) | Keys and expiry | Counts keys. |
+| [`decr`](/docs/commands/decr/) | Counters | Subtracts from a whole number, starting from 0. |
+| [`decrby`](/docs/commands/decrby/) | Counters | Subtracts an amount from a whole number. |
+| [`del`](/docs/commands/del/) | Keys and expiry | Deletes a key of any type, with all its fields or items. |
+
+## E {#e}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`exists`](/docs/commands/exists/) | Keys and expiry | Checks whether a key of any type exists. |
+| [`expire`](/docs/commands/expire/) | Keys and expiry | Makes a key, of any type, expire after this many milliseconds. |
+| [`expireat`](/docs/commands/expireat/) | Keys and expiry | Makes a key expire at a moment, in milliseconds since 1970. |
+
+## F {#f}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`flush`](/docs/commands/flush/) | Server | Deletes every key the caller can see: for a remote caller, its own namespace. |
+
+## G {#g}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`geoadd`](/docs/commands/geoadd/) | Geospatial | Stores places as \{ longitude, latitude, member \}. |
+| [`geodist`](/docs/commands/geodist/) | Geospatial | Measures the distance between two places in m, km or mi. |
+| [`geosearch`](/docs/commands/geosearch/) | Geospatial | Finds places within a radius of a point. |
+| [`get`](/docs/commands/get/) | Strings | Reads a string key. |
+| [`getAllKeys`](/docs/commands/getAllKeys/) | Keys and expiry | Reads every record of every type. |
+| [`getAllKeysPage`](/docs/commands/getAllKeysPage/) | Keys and expiry | Walks through the records of every type, a page at a time. |
+| [`getbit`](/docs/commands/getbit/) | Bits | Reads one bit of a string value. |
+| [`getset`](/docs/commands/getset/) | Strings | Writes a string key and answers what it held before. |
+
+## H {#h}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`hdel`](/docs/commands/hdel/) | Hashes | Deletes one field of a hash. |
+| [`hexists`](/docs/commands/hexists/) | Hashes | Checks whether a hash has a field. |
+| [`hget`](/docs/commands/hget/) | Hashes | Reads one field of a hash. |
+| [`hgetall`](/docs/commands/hgetall/) | Hashes | Reads a whole hash. |
+| [`hincrby`](/docs/commands/hincrby/) | Hashes | Adds to a whole number in a hash field, starting from 0. |
+| [`hkeys`](/docs/commands/hkeys/) | Hashes | Lists the field names of a hash. |
+| [`hlen`](/docs/commands/hlen/) | Hashes | Counts the fields of a hash. |
+| [`hmget`](/docs/commands/hmget/) | Hashes | Reads several fields of a hash. |
+| [`hmset`](/docs/commands/hmset/) | Hashes | Writes several fields of a hash in one atomic batch. |
+| [`hset`](/docs/commands/hset/) | Hashes | Writes one field of a hash. |
+| [`hvals`](/docs/commands/hvals/) | Hashes | Lists the values of a hash. |
+
+## I {#i}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`incr`](/docs/commands/incr/) | Counters | Adds to a whole number, starting from 0. |
+| [`incrby`](/docs/commands/incrby/) | Counters | Adds an amount to a whole number. |
+
+## J {#j}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`jsondel`](/docs/commands/jsondel/) | JSON documents | Deletes a JSON document, or the part of it at a path. |
+| [`jsonget`](/docs/commands/jsonget/) | JSON documents | Reads a JSON document, or the part of it at a path. |
+| [`jsonset`](/docs/commands/jsonset/) | JSON documents | Writes a JSON document, or the part of it at a path such as $.address.city. |
+
+## K {#k}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`keys`](/docs/commands/keys/) | Keys and expiry | Lists every key matching a pattern (\* and ?). |
+
+## L {#l}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`lindex`](/docs/commands/lindex/) | Lists | Reads one item by position. |
+| [`llen`](/docs/commands/llen/) | Lists | Counts the items of a list. |
+| [`lpop`](/docs/commands/lpop/) | Lists | Takes the first item off a list. |
+| [`lpush`](/docs/commands/lpush/) | Lists | Adds items to the front of a list. |
+| [`lrange`](/docs/commands/lrange/) | Lists | Reads items by position; 0 to -1 is the whole list. |
+
+## M {#m}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`mdelete`](/docs/commands/mdelete/) | Strings | Deletes several string keys in one atomic batch. |
+| [`mget`](/docs/commands/mget/) | Strings | Reads several string keys at once. |
+| [`mset`](/docs/commands/mset/) | Strings | Writes several string keys in one atomic batch. |
+| [`msetnx`](/docs/commands/msetnx/) | Strings | Writes several string keys only if none of them exists. |
+
+## P {#p}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`persist`](/docs/commands/persist/) | Keys and expiry | Removes a key's expiry. |
+| [`pfadd`](/docs/commands/pfadd/) | Distinct counters | Adds values to a distinct-value counter. |
+| [`pfcount`](/docs/commands/pfcount/) | Distinct counters | Counts distinct values across one or more counters. |
+| [`pfmerge`](/docs/commands/pfmerge/) | Distinct counters | Merges counters into destination. |
+
+## R {#r}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`randomkey`](/docs/commands/randomkey/) | Keys and expiry | Picks a key at random. |
+| [`rateLimit`](/docs/commands/rateLimit/) | Rate limiting | Counts a request against a token-bucket limit and says whether it is allowed. |
+| [`rename`](/docs/commands/rename/) | Keys and expiry | Renames a key, replacing whatever newKey held. |
+| [`renamenx`](/docs/commands/renamenx/) | Keys and expiry | Renames a key only if newKey does not exist. |
+| [`rpop`](/docs/commands/rpop/) | Lists | Takes the last item off a list. |
+| [`rpush`](/docs/commands/rpush/) | Lists | Adds items to the end of a list. |
+
+## S {#s}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`sadd`](/docs/commands/sadd/) | Sets | Adds members to a set. |
+| [`scan`](/docs/commands/scan/) | Strings | Walks through string keys with their values, a page at a time. |
+| [`scanKeys`](/docs/commands/scanKeys/) | Keys and expiry | Walks through key names a page at a time. |
+| [`scard`](/docs/commands/scard/) | Sets | Counts the members of a set. |
+| [`set`](/docs/commands/set/) | Strings | Writes a string key. |
+| [`setbit`](/docs/commands/setbit/) | Bits | Writes one bit of a string value. |
+| [`setnx`](/docs/commands/setnx/) | Strings | Writes a string key only if it does not exist. |
+| [`sismember`](/docs/commands/sismember/) | Sets | Checks whether a set has a member. |
+| [`smembers`](/docs/commands/smembers/) | Sets | Reads a whole set. |
+| [`srem`](/docs/commands/srem/) | Sets | Removes members from a set. |
+| [`stats`](/docs/commands/stats/) | Server | Reads the server's counters since it started. |
+| [`strlen`](/docs/commands/strlen/) | Strings | Measures a string value. |
+
+## T {#t}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`ttl`](/docs/commands/ttl/) | Keys and expiry | Reads how long a key has left. |
+| [`type`](/docs/commands/type/) | Keys and expiry | Names the type of a key. |
+
+## X {#x}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`xadd`](/docs/commands/xadd/) | Streams | Appends an entry to a stream. |
+| [`xrange`](/docs/commands/xrange/) | Streams | Reads entries between two IDs; - and + are the first and last. |
+| [`xread`](/docs/commands/xread/) | Streams | Reads entries after an ID from one or more streams, as \{ stream: id \}. |
+
+## Z {#z}
+
+| Operation | Type | What it does |
+| --- | --- | --- |
+| [`zcard`](/docs/commands/zcard/) | Sorted sets | Counts the members of a sorted set. |
+| [`zcount`](/docs/commands/zcount/) | Sorted sets | Counts members whose score is between min and max. |
+| [`zdel`](/docs/commands/zdel/) | Sorted sets | Removes a member from a sorted set. |
+| [`zget`](/docs/commands/zget/) | Sorted sets | Reads a member's score. |
+| [`zincrby`](/docs/commands/zincrby/) | Sorted sets | Adds to a member's score, starting from 0. |
+| [`zrange`](/docs/commands/zrange/) | Sorted sets | Reads members by position, lowest score first. |
+| [`zrangebyscore`](/docs/commands/zrangebyscore/) | Sorted sets | Reads members whose score is between min and max, lowest first. |
+| [`zrank`](/docs/commands/zrank/) | Sorted sets | Finds a member's position, counting from 0 at the lowest score. |
+| [`zremrangebyscore`](/docs/commands/zremrangebyscore/) | Sorted sets | Removes members whose score is between min and max. |
+| [`zrevrange`](/docs/commands/zrevrange/) | Sorted sets | Reads members by position, highest score first. |
+| [`zrevrangebyscore`](/docs/commands/zrevrangebyscore/) | Sorted sets | Reads members whose score is between max and min, highest first. |
+| [`zrevrank`](/docs/commands/zrevrank/) | Sorted sets | Finds a member's position, counting from 0 at the highest score. |
+| [`zscore`](/docs/commands/zscore/) | Sorted sets | Reads a member's score. |
+| [`zset`](/docs/commands/zset/) | Sorted sets | Writes a sorted-set member with its score. |

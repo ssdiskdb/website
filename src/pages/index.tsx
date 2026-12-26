@@ -70,7 +70,7 @@ export default function Home(): ReactNode {
             </p>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/install/">Install</Link>
-              <Link className="button button--secondary button--lg" href="https://ssdiskdb.js.org/">Documentation</Link>
+              <Link className="button button--secondary button--lg" to="/docs/">Documentation</Link>
             </div>
             <p className={styles.small}>
               Free and open source. Version 1.0 is a preview; the released server is 0.5.

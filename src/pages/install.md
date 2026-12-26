@@ -6,7 +6,7 @@ description: "Run the SSDiskDB 1.0 preview with Docker, create your first applic
 # Install SSDiskDB
 
 :::caution 1.0 is a preview
-Use it to try SSDiskDB, not for production data. The released server is 0.5: follow its [installation guide](https://ssdiskdb.js.org/guides/how-to-install-ssdiskdb/).
+Use it to try SSDiskDB, not for production data. The released server is 0.5: follow its [installation guide](/docs/guides/how-to-install-ssdiskdb/).
 :::
 
 ## 1. Start the server
@@ -57,6 +57,6 @@ It checks the server and says how to fix what it finds.
 
 ## Next
 
-- [Run it on a server](https://ssdiskdb.js.org/guides/install-1-0/) and manage it from your computer
-- [Upgrade from 0.5](https://ssdiskdb.js.org/guides/upgrade-to-1-0/)
-- [Move from Redis](https://ssdiskdb.js.org/guides/migrate-from-redis/)
+- [Run it on a server](/docs/guides/install-1-0/) and manage it from your computer
+- [Upgrade from 0.5](/docs/guides/upgrade-to-1-0/)
+- [Move from Redis](/docs/guides/migrate-from-redis/)

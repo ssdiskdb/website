@@ -25,7 +25,7 @@ client libraries, Redis clients, HTTP     dashboard and command line
 ## Reading and writing
 
 - **A read** looks in the memory cache first, then on disk.
-- **A write** goes to LevelDB's log before the server answers. By default the operating system decides when that log reaches the disk; you can ask for every write to be [forced to disk](https://ssdiskdb.js.org/architecture/storage-durability/), which is slower.
+- **A write** goes to LevelDB's log before the server answers. By default the operating system decides when that log reaches the disk; you can ask for every write to be [forced to disk](/docs/architecture/storage-durability/), which is slower.
 - **Memory only makes it faster.** Nothing is lost when the cache is emptied.
 
 ## Applications stay apart
@@ -34,6 +34,6 @@ Each application signs in with its own API key and sees only its own keys. Admin
 
 ## One server
 
-SSDiskDB runs on one machine today, so its availability is that of the machine. Keep [backups](https://ssdiskdb.js.org/features/backup-restore/). Clusters are on the [roadmap](/roadmap/).
+SSDiskDB runs on one machine today, so its availability is that of the machine. Keep [backups](/docs/features/backup-restore/). Clusters are on the [roadmap](/roadmap/).
 
-Read more: [storage and durability](https://ssdiskdb.js.org/architecture/storage-durability/), [the 1.0 design](https://ssdiskdb.js.org/ssdiskdb-1-0/), [limitations](https://ssdiskdb.js.org/architecture/limitations/).
+Read more: [storage and durability](/docs/architecture/storage-durability/), [the 1.0 design](/docs/ssdiskdb-1-0/), [limitations](/docs/architecture/limitations/).

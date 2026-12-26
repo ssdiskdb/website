@@ -6,20 +6,32 @@
   "license": "Apache-2.0",
   "scripts": {
     "start": "docusaurus start",
-    "build": "docusaurus build && node scripts/check-site.mjs",
+    "build": "docusaurus build && node scripts/check-site.mjs && node scripts/seo-audit.mjs --strict",
     "serve": "docusaurus serve",
     "check:links": "node scripts/check-links.mjs",
     "typecheck": "tsc --noEmit"
   },
   "browserslist": {
-    "production": [">0.5%", "not dead", "not op_mini all"],
-    "development": ["last 3 chrome version", "last 3 firefox version", "last 5 safari version"]
+    "production": [
+      ">0.5%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 3 chrome version",
+      "last 3 firefox version",
+      "last 5 safari version"
+    ]
   },
-  "engines": { "node": ">=20.0" },
+  "engines": {
+    "node": ">=20.0"
+  },
   "dependencies": {
     "@docusaurus/core": "^3.10.2",
     "@docusaurus/preset-classic": "^3.10.2",
+    "@easyops-cn/docusaurus-search-local": "^0.55.3",
     "@mdx-js/react": "^3.1.1",
+    "clsx": "^2.1.1",
     "prism-react-renderer": "^2.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

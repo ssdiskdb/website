@@ -13,7 +13,7 @@ Redis keeps all of your data in memory. SSDiskDB keeps it on SSD and uses memory
 | Data larger than RAM | Needs more RAM, or drops keys | Normal |
 | Persistence | Snapshots or a log that you configure | Built in |
 | Key that is not in memory | Not applicable | Read from disk |
-| Redis commands | All | [Most](https://ssdiskdb.js.org/resp/#commands) |
+| Redis commands | All | [Most](/docs/resp/#commands) |
 | Lua scripts | Yes | No |
 | Replication and clustering | Yes | Not yet |
 | Dashboard | Separate product | Included |
@@ -35,4 +35,4 @@ We have not measured the two against each other on equal hardware, so we do not 
 
 ## Moving from Redis
 
-Your Redis library stays. A migration tool lists the commands your application sends that SSDiskDB does not have, then copies your data with its expiry times and checks the copy. Follow the [migration guide](https://ssdiskdb.js.org/guides/migrate-from-redis/).
+Your Redis library stays. A migration tool lists the commands your application sends that SSDiskDB does not have, then copies your data with its expiry times and checks the copy. Follow the [migration guide](/docs/guides/migrate-from-redis/).
