@@ -37,7 +37,7 @@ await db.close();`,
     { term: "Package", value: "@manojgowdain/ssdiskdb" },
     { term: "Modes", value: "A server over gRPC (default), HTTP or HTTPS" },
     { term: "Needs", value: "Node.js 20.19 or newer; also Bun, Deno and browsers" },
-    { term: "Extras", value: "Job queues, locks, rate limits, Pub/Sub, MULTI/EXEC" },
+    { term: "Extras", value: "Job queues, locks, rate limits, Pub/Sub, atomic transactions" },
   ],
   start: [
     { title: "Getting started in Node.js", to: "/blog/getting-started-with-ssdiskdb/", text: "Install, store, expire and query in a few minutes" },

@@ -76,7 +76,7 @@ fmt.Println(values)
 
 ## Limitations and trade-offs {#limitations}
 
-The batch API is not a general transaction engine across every collection family. `MULTI/EXEC` (Node.js client and Redis protocol only) is not atomic; for conditional all-or-nothing writes across keys use [`atomic()`](/docs/features/transactions/) (`Atomic` in Go). Check the selected transport's supported methods and limits.
+The batch API is not a general transaction engine across every collection family. `MULTI/EXEC` is only for Redis libraries and the 0.5 embedded database, where it is not atomic; for conditional all-or-nothing writes across keys use [`atomic()`](/docs/features/transactions/) (`Atomic` in Go). Check the selected transport's supported methods and limits.
 
 ## Frequently asked questions {#faq}
 
