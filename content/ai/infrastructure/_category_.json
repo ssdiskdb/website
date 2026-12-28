@@ -1,0 +1,10 @@
+{
+  "label": "AI infrastructure",
+  "position": 5,
+  "link": {
+    "type": "generated-index",
+    "title": "AI Infrastructure",
+    "description": "Operate AI features: rate limits, token usage, inference queues, model settings, prompt versions and feedback.",
+    "slug": "/ai/infrastructure/"
+  }
+}

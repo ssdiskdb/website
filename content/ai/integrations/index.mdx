@@ -1,0 +1,34 @@
+---
+title: "AI Framework Integrations: What Works Today"
+description: "Use SSDiskDB with LangChain, LangGraph, CrewAI, LlamaIndex, AutoGen, the Vercel AI SDK, Ollama and MCP. What is official, and what is an example."
+keywords: ["LangChain cache backend","LangGraph checkpoint storage","AI framework integrations","Redis alternative for AI"]
+slug: /ai/integrations/
+sidebar_label: "Overview"
+sidebar_position: 0
+---
+
+There is **no official SSDiskDB package for any AI framework yet**. You can still use it with all of these, in one of two ways.
+
+| Kind | Meaning |
+| --- | --- |
+| **Official integration** | A package that we publish and support. None exists today; see the [roadmap](/docs/ai/roadmap/) |
+| **Through a Redis library** | The framework's own Redis support, pointed at SSDiskDB's [Redis port](/docs/resp/). Works only if it needs plain Redis commands |
+| **Example adapter** | A short class on these pages. Copy it into your project; you own it |
+| **SDK in your code** | You call SSDiskDB yourself where the framework gives you data |
+
+| Framework | For | How | Tested with |
+| --- | --- | --- | --- |
+| [LangChain](/docs/ai/integrations/langchain/) | response cache, chat history | example adapter; the cache also through a Redis library | langchain-core 1.9 |
+| [LangGraph](/docs/ai/integrations/langgraph/) | checkpoints | example adapter | langgraph 1.3 |
+| [CrewAI](/docs/ai/integrations/crewai/) | flow state | example adapter | crewai 1.15 |
+| [LlamaIndex](/docs/ai/integrations/llamaindex/) | ingestion cache | Redis library | llama-index-core 0.14 |
+| [AutoGen](/docs/ai/integrations/autogen/) | agent and team state | SDK in your code | autogen-agentchat 0.7 |
+| [Vercel AI SDK](/docs/ai/integrations/vercel-ai-sdk/) | chat history, response cache | example adapter | ai 6 |
+| [Ollama](/docs/ai/integrations/ollama/) | memory for local models | SDK in your code | its HTTP API format |
+| [MCP](/docs/ai/integrations/mcp/) | state of tools | SDK in your code | mcp 2.4 |
+
+## What does not work {#not-supported}
+
+Packages that need the Redis modules **RediSearch** or **vector search** do not work, because SSDiskDB has neither. That includes `langgraph-checkpoint-redis`, and the vector stores and semantic caches for Redis. Packages that send Lua scripts, such as BullMQ, do not work either.
+
+Before you point a Redis integration at SSDiskDB, compare its commands with the [list of supported commands](/docs/resp/).

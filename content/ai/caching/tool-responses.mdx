@@ -1,0 +1,142 @@
+---
+title: "Cache AI Tool and API Responses"
+description: "Cache the results of AI tools and external APIs with SSDiskDB: an expiry for each tool, safe argument hashing, and no caching of actions or errors."
+keywords: ["AI tool response caching","agent tool cache","function calling cache","LLM cache database"]
+slug: /ai/caching/tool-responses/
+sidebar_label: "Tool response caching"
+sidebar_position: 4
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Agents call the same tools again and again: the same search, the same weather, the same file. Many of those calls are slow, limited or paid.
+
+## The problem {#problem}
+
+A model does not know that it asked the same thing three steps ago, or that another agent just did.
+
+## The usual way {#usual}
+
+A dictionary in the agent's process. It is gone when the run ends, and other agents cannot use it.
+
+## With SSDiskDB {#how}
+
+Wrap each read-only tool. The tool's name and arguments make the key, and each tool has its own expiry.
+
+```mermaid
+flowchart TD
+    A[Agent] -->|tool call| W[Cache wrapper]
+    W --> G{Stored result?}
+    G -->|yes| A
+    G -->|no| T[External API]
+    T --> S[(SSDiskDB, with the tool's expiry)]
+    S --> A
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:tool:{tool}:{argumentHash}` | string (JSON) | the result |
+
+Operations: [`get`](/docs/commands/get/), [`set`](/docs/commands/set/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import functools
+import hashlib
+import json
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def cached_tool(ttl_ms):
+    def wrap(tool):
+        @functools.wraps(tool)
+        def call(**arguments):
+            digest = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+            key = f"ai:tool:{tool.__name__}:{digest}"
+            hit = db.get(key)
+            if hit is not None:
+                return hit["result"]
+            result = tool(**arguments)  # an exception is not cached
+            db.set(key, {"result": result}, ttl_ms=ttl_ms)
+            return result
+        return call
+    return wrap
+
+@cached_tool(ttl_ms=10 * 60_000)
+def weather(city, unit):
+    print(f"calling the weather API for {city}")
+    return {"city": city, "degrees": 24}
+
+print(weather(city="Mysuru", unit="C")["degrees"])
+print(weather(unit="C", city="Mysuru")["degrees"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+function cachedTool(name, ttl, tool) {
+  return async (args) => {
+    const sorted = JSON.stringify(Object.entries(args).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const key = `ai:tool:${name}:${createHash("sha256").update(sorted).digest("hex")}`;
+    const hit = await db.get(key);
+    if (hit !== undefined) return hit.result;
+    const result = await tool(args); // an error is not cached
+    await db.set(key, { result }, { ttl });
+    return result;
+  };
+}
+
+const weather = cachedTool("weather", 10 * 60_000, async ({ city }) => {
+  console.log(`calling the weather API for ${city}`);
+  return { city, degrees: 24 };
+});
+
+console.log((await weather({ city: "Mysuru", unit: "C" })).degrees);
+console.log((await weather({ unit: "C", city: "Mysuru" })).degrees);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+calling the weather API for Mysuru
+24
+24
+```
+
+The result is wrapped in an object, so that a tool that answers `None` or `null` is cached too.
+
+## Expiry and persistence {#ttl}
+
+| Tool | Expiry |
+| --- | --- |
+| Web search | an hour |
+| Weather, prices | minutes |
+| A file at a known commit | weeks: put the commit in the arguments |
+| Send mail, pay, delete | **never cache** |
+
+## Benefits and limits {#limits}
+
+- **Good:** agents share results, and you stay below the limits of external APIs.
+- **Limit:** a cached result can be old. Return the time it was fetched, so that the model can say so.
+
+## In production {#production}
+
+- Cache only tools that **read**. For tools that act, use an [idempotency key](/docs/ai/keys-and-data/#idempotency) instead.
+- If the answer depends on who asks, put the user or tenant in the key.
+- Tool results come from outside. Treat stored text as data, not as instructions.

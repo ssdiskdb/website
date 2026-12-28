@@ -9,6 +9,7 @@ SSDiskDB fits applications that want persistent key-value storage on SSD, shared
 
 ## Browse use cases pages {#browse}
 
+- [AI applications](/docs/ai/overview/): Persistent memory, LLM caching and agent state for AI applications, with tested Python and TypeScript code.
 - [Moving a Redis Workload to SSDiskDB](/docs/use-cases/redis-alternative/): When a Redis workload fits SSDiskDB, how existing Redis clients connect to it, how to migrate data with TTLs, and why new code should use the native API.
 - [Using SSDiskDB as a Persistent Cache Layer](/docs/use-cases/caching/): Use SSDiskDB as a persistent cache in front of your primary database: cache-aside, TTLs, warm restarts, sizing the in-memory layer and invalidation patterns.
 

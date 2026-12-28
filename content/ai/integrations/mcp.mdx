@@ -1,0 +1,112 @@
+---
+title: "MCP Tool State Persistence with SSDiskDB"
+description: "Give tools of an MCP server a memory that survives restarts: store notes and progress in SSDiskDB, separate users, and connect any MCP client."
+keywords: ["MCP server state","MCP memory","MCP tool persistence","persistent AI memory"]
+slug: /ai/integrations/mcp/
+sidebar_label: "MCP"
+sidebar_position: 8
+---
+
+**Kind:** SDK in your code. Tested with the Python package `mcp` 2.4. There is no official SSDiskDB MCP server; it is on the [roadmap](/docs/ai/roadmap/).
+
+## The problem {#problem}
+
+An AI client starts an MCP server as a process and stops it again. Everything the tools remember in variables is gone each time.
+
+## The usual way {#usual}
+
+A JSON file beside the server. It breaks when two clients run the server at the same time.
+
+## With SSDiskDB {#how}
+
+```mermaid
+flowchart LR
+    C1[Claude Code] <-->|MCP| M1[Your MCP server]
+    C2[Another client] <-->|MCP| M2[Your MCP server]
+    M1 & M2 <--> S[(SSDiskDB)]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:mcp:{server}:{userId}:notes` | hash | what the tools saved |
+
+## Example {#example}
+
+```bash
+pip install ssdiskdb mcp
+```
+
+```python framework
+import asyncio
+import os
+
+import ssdiskdb
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+NOTES = f"ai:mcp:notes:{os.environ.get('NOTES_USER', 'local')}:notes"
+server = MCPServer("notes")
+
+@server.tool()
+def save_note(name: str, text: str) -> str:
+    """Save a note under a short name. An existing note is replaced."""
+    if len(text) > 10_000:
+        return "The note is too long."
+    db.hset(NOTES, name, text)
+    return f"Saved {name}."
+
+@server.tool()
+def read_note(name: str) -> str:
+    """Read a note by its name."""
+    note = db.hget(NOTES, name)
+    return note if note is not None else f"There is no note called {name}."
+
+async def try_it():
+    async with Client(server) as client:
+        await client.call_tool("save_note", {"name": "build", "text": "Run npm test first."})
+    async with Client(server) as client:  # a new session still knows it
+        result = await client.call_tool("read_note", {"name": "build"})
+        print(result.content[0].text)
+
+if os.environ.get("TRY_IT", "1") == "1":
+    asyncio.run(try_it())
+else:
+    server.run()  # over standard input and output, for an MCP client
+db.close()
+```
+
+```text output
+Run npm test first.
+```
+
+With `mcp` 1.x, the class is called `FastMCP`: `from mcp.server.fastmcp import FastMCP`.
+
+Add it to a client that reads the usual `mcpServers` settings:
+
+```json
+{
+  "mcpServers": {
+    "notes": {
+      "command": "python",
+      "args": ["notes_server.py"],
+      "env": { "TRY_IT": "0", "SSDISKDB_URL": "ssdiskdb://<api-key>@localhost:8972/notes" }
+    }
+  }
+}
+```
+
+## Expiry and persistence {#ttl}
+
+Notes stay until they are deleted. Give progress and temporary results an expiry.
+
+## Benefits and limits {#limits}
+
+- **Good:** several clients can run the same server at once and share its state.
+- **Limit:** the tools can do only what you write. Do not offer a tool that runs any database operation: a model could call `flush`.
+
+## In production {#production}
+
+- Give the MCP server its **own server ID**, so that it cannot read your application's keys.
+- For a remote server with many users, take the user from the verified sign-in, never from a tool argument.
+- Notes come back into the model's context. Someone who can write a note can try to give the model instructions.

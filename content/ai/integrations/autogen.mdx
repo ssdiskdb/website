@@ -1,0 +1,70 @@
+---
+title: "AutoGen Agent and Team State Storage"
+description: "Save the state of AutoGen agents and teams in SSDiskDB and load it in another process: a conversation continues after a restart. Tested example."
+keywords: ["AutoGen state management","AutoGen save state","multi-agent state","AI agent state management"]
+slug: /ai/integrations/autogen/
+sidebar_label: "AutoGen"
+sidebar_position: 5
+---
+
+**Kind:** SDK in your code. Not an official integration. Tested with `autogen-agentchat` 0.7.
+
+AutoGen agents and teams can export their state as a dictionary with `save_state()` and import it with `load_state()`. SSDiskDB stores the dictionary.
+
+```mermaid
+sequenceDiagram
+    participant T as Team
+    participant S as SSDiskDB
+    T->>T: run a task
+    T->>S: save_state()
+    Note over T: restart
+    S->>T: load_state()
+    T->>T: continue, with the old messages
+```
+
+## Example {#example}
+
+```bash
+pip install ssdiskdb autogen-agentchat autogen-ext
+```
+
+```python framework
+import asyncio
+import os
+
+import ssdiskdb
+from autogen_agentchat.agents import AssistantAgent
+from autogen_ext.models.replay import ReplayChatCompletionClient  # stands in for a real model
+
+async def run(db, session_id, task, answer):
+    agent = AssistantAgent("assistant", model_client=ReplayChatCompletionClient([answer]))
+    key = f"ai:autogen:{session_id}:state"
+    state = await db.get(key)
+    if state is not None:
+        await agent.load_state(state)
+    result = await agent.run(task=task)
+    state = await agent.save_state()
+    await db.set(key, state, ttl_ms=7 * 24 * 3600 * 1000)
+    messages = state["llm_context"]["messages"]
+    print(result.messages[-1].content, "| messages in memory:", len(messages))
+
+async def main():
+    async with await ssdiskdb.AsyncSSDiskDB.connect(os.environ["SSDISKDB_URL"]) as db:
+        await run(db, "s1", "My name is Asha.", "Nice to meet you, Asha.")
+        await run(db, "s1", "What is my name?", "Your name is Asha.")  # a new agent object
+
+asyncio.run(main())
+```
+
+```text output
+Nice to meet you, Asha. | messages in memory: 2
+Your name is Asha. | messages in memory: 4
+```
+
+A team, such as `RoundRobinGroupChat`, has the same two methods.
+
+## Limits {#limits}
+
+- Save after a run has ended, not while the team works.
+- The state holds all messages and grows with the conversation. Limit the model context, or start a new session with a summary.
+- For messages between agents in **different** processes, see [multi-agent communication](/docs/ai/agents/multi-agent/).

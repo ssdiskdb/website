@@ -1,0 +1,144 @@
+---
+title: "Embedding Cache: Never Embed the Same Text Twice"
+description: "Cache embeddings by content hash in SSDiskDB: embed only new text, read many vectors in one call, store them compactly and change models safely."
+keywords: ["embedding cache","cache OpenAI embeddings","RAG caching database","embedding storage"]
+slug: /ai/caching/embeddings/
+sidebar_label: "Embedding caching"
+sidebar_position: 3
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+The same text and the same model give the same embedding. It is an ideal thing to cache.
+
+## The problem {#problem}
+
+Re-indexing a document collection sends every chunk to the embedding model again, although most chunks did not change.
+
+## The usual way {#usual}
+
+Embed everything again, or compare file dates and hope that they are right.
+
+## With SSDiskDB {#how}
+
+Use a hash of the text as the key. Ask for all chunks at once, and embed only the missing ones.
+
+```mermaid
+flowchart TD
+    C[Chunks] --> H[Hash each chunk]
+    H --> M[mget all keys]
+    M -->|found| V[Vectors]
+    M -->|missing| E[Embedding model, one batch]
+    E --> S[(mset in SSDiskDB)]
+    S --> V
+    V --> D[Vector database]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:cache:embedding:{model}:{contentHash}` | string (bytes) | the vector as 32-bit floats |
+
+Operations: [`mget`](/docs/commands/mget/), [`mset`](/docs/commands/mset/).
+
+## Example {#example}
+
+Vectors are stored as bytes, 4 for each number. As JSON text, the same vector takes several times more.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import os
+from array import array
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+MODEL = "my-embedding-v1"
+embedded = []
+
+def embed_batch(texts):  # your embedding model
+    embedded.extend(texts)
+    return [[len(text) / 100, 0.5, 0.25] for text in texts]
+
+def embeddings(texts):
+    keys = [f"ai:cache:embedding:{MODEL}:{hashlib.sha256(t.encode()).hexdigest()}" for t in texts]
+    found = db.mget(keys)
+    missing = [i for i, value in enumerate(found) if value is None]
+    if missing:
+        vectors = embed_batch([texts[i] for i in missing])
+        new = {keys[i]: array("f", vector).tobytes() for i, vector in zip(missing, vectors)}
+        db.mset(new)
+        for i in missing:
+            found[i] = new[keys[i]]
+    return [array("f", value) for value in found]
+
+embeddings(["SSDs are fast", "RAM is faster"])
+vectors = embeddings(["SSDs are fast", "RAM is faster", "Tape is slow"])
+print("vectors:", len(vectors), "| size:", len(vectors[0]))
+print("texts embedded:", len(embedded))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const MODEL = "my-embedding-v1";
+const embedded = [];
+
+async function embedBatch(texts) { // your embedding model
+  embedded.push(...texts);
+  return texts.map((text) => [text.length / 100, 0.5, 0.25]);
+}
+
+const toBytes = (vector) => Buffer.from(new Float32Array(vector).buffer);
+const toVector = (bytes) => new Float32Array(new Uint8Array(bytes).buffer);
+
+async function embeddings(texts) {
+  const keys = texts.map((t) => `ai:cache:embedding:${MODEL}:${createHash("sha256").update(t).digest("hex")}`);
+  const found = await db.mget(keys);
+  const missing = keys.map((_, i) => i).filter((i) => found[i] == null);
+  if (missing.length) {
+    const vectors = await embedBatch(missing.map((i) => texts[i]));
+    missing.forEach((i, n) => { found[i] = toBytes(vectors[n]); });
+    await db.mset(missing.map((i) => [keys[i], found[i]]));
+  }
+  return found.map(toVector);
+}
+
+await embeddings(["SSDs are fast", "RAM is faster"]);
+const vectors = await embeddings(["SSDs are fast", "RAM is faster", "Tape is slow"]);
+console.log("vectors:", vectors.length, "| size:", vectors[0].length);
+console.log("texts embedded:", embedded.length);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+vectors: 3 | size: 3
+texts embedded: 3
+```
+
+## Expiry and persistence {#ttl}
+
+An embedding never becomes wrong, so an expiry is only for cleaning up. Pass one to `mset` if texts come and go; leave it out for a fixed collection.
+
+## Benefits and limits {#limits}
+
+- **Good:** re-indexing costs only the changed chunks, and changing the vector database costs no embedding calls.
+- **Limit:** this finds a vector by its **text**. It cannot find **similar** vectors; that is the job of a vector database.
+- **Limit:** one `mget` or `mset` takes at most 1,000 keys and 16 MiB. Read and write large collections in batches of some hundred vectors.
+
+## In production {#production}
+
+- Keep the model name and vector size in the key. Vectors of two models must never mix.
+- Clean the text (spaces, line ends) before you hash it, and send the **same** cleaned text to the model.
+- For one-off queries by users, use an expiry of a day: they rarely repeat for longer.

@@ -1,0 +1,160 @@
+---
+title: "LLM Response Cache: Stop Paying for Repeated Calls"
+description: "Cache LLM responses on disk with SSDiskDB: build a safe cache key from model, prompt and settings, expire answers, and let one worker fill a miss."
+keywords: ["LLM cache database","LLM response caching","prompt response cache","AI infrastructure database"]
+slug: /ai/caching/responses/
+sidebar_label: "Response caching"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+If the same question was answered a minute ago, do not pay for it again.
+
+## The problem {#problem}
+
+Model calls are the slowest and most expensive part of most AI applications, and many are identical: the same document summarized twice, the same FAQ question, the same test run in CI.
+
+## The usual way {#usual}
+
+- **No cache.** Every repeat costs the full price and the full wait.
+- **An in-memory cache.** Answers are large, so RAM limits how many you keep, and a restart may empty it.
+
+## With SSDiskDB {#how}
+
+Hash everything that changes the answer and use it as the key. Answers live on disk, so you can keep weeks of them, and the ones asked for most stay in the [RAM cache](/docs/features/in-memory-cache/).
+
+```mermaid
+flowchart TD
+    Q[Request] --> H[Hash of model, prompt and settings]
+    H --> G{In SSDiskDB?}
+    G -->|hit| R[Return the stored answer]
+    G -->|miss| K[Take a lock for this key]
+    K --> M[Call the LLM]
+    M --> W[Store with an expiry]
+    W --> R
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:cache:llm:{requestHash}` | string (JSON) | the answer and its token counts |
+
+Operations: [`get`](/docs/commands/get/), [`set`](/docs/commands/set/) with an expiry, and a [lock](/docs/features/locks/).
+
+## Example {#example}
+
+The lock makes sure that ten equal requests at the same moment call the model once. Locks need a [1.0 server](/docs/ssdiskdb-1-0/); without one, leave the lock out, and equal requests at the same moment each call the model.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import json
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+ONE_DAY = 24 * 3600 * 1000
+calls = 0
+
+def call_model(request):  # your model call
+    global calls
+    calls += 1
+    return {"text": f"Answer to: {request['prompt']}", "tokens": 42}
+
+def cached_completion(request):
+    text = json.dumps(request, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    key = f"ai:cache:llm:{digest}"
+    hit = db.get(key)
+    if hit is not None:
+        return hit
+    with db.with_lock(f"fill:{digest}", wait=60_000):
+        hit = db.get(key)  # another worker may have filled it while we waited
+        if hit is None:
+            hit = call_model(request)
+            db.set(key, hit, ttl_ms=ONE_DAY)
+        return hit
+
+request = {"model": "my-model-v1", "temperature": 0, "prompt": "What is a B-tree?"}
+print(cached_completion(request)["text"])
+print(cached_completion(request)["text"])
+print("model calls:", calls)
+cached_completion({**request, "model": "my-model-v2"})
+print("after a new model version:", calls)
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const ONE_DAY = 24 * 3600 * 1000;
+let calls = 0;
+
+async function callModel(request) { // your model call
+  calls++;
+  return { text: `Answer to: ${request.prompt}`, tokens: 42 };
+}
+
+async function cachedCompletion({ model, temperature, prompt }) {
+  // An array has a fixed order, so equal requests always give the same hash
+  const digest = createHash("sha256").update(JSON.stringify([model, temperature, prompt])).digest("hex");
+  const key = `ai:cache:llm:${digest}`;
+  const hit = await db.get(key);
+  if (hit !== undefined) return hit;
+  return db.withLock(`fill:${digest}`, async () => {
+    const filled = await db.get(key); // another worker may have filled it while we waited
+    if (filled !== undefined) return filled;
+    const answer = await callModel({ model, temperature, prompt });
+    await db.set(key, answer, { ttl: ONE_DAY });
+    return answer;
+  }, { wait: 60_000 });
+}
+
+const request = { model: "my-model-v1", temperature: 0, prompt: "What is a B-tree?" };
+console.log((await cachedCompletion(request)).text);
+console.log((await cachedCompletion(request)).text);
+console.log("model calls:", calls);
+await cachedCompletion({ ...request, model: "my-model-v2" });
+console.log("after a new model version:", calls);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+Answer to: What is a B-tree?
+Answer to: What is a B-tree?
+model calls: 1
+after a new model version: 2
+```
+
+## Expiry and persistence {#ttl}
+
+| Answer | Expiry |
+| --- | --- |
+| Depends only on the prompt (summary, translation) | weeks |
+| Based on your documents | hours, or until a document changes |
+| About current events or live data | minutes, or do not cache |
+
+## Benefits and limits {#limits}
+
+- **Good:** a repeated request costs one database read, and the cache is still warm after a restart.
+- **Limit:** only **exactly** equal requests hit. "What's a B-tree?" is a different key. Matching by meaning ([semantic caching](/docs/ai/roadmap/)) is not available.
+- **Limit:** how much you save depends on how often your requests repeat. Count hits and misses before you decide.
+
+## In production {#production}
+
+- Put **everything** that changes the answer in the hash: model and version, system prompt, tools, temperature, user preferences.
+- Personal answers need the user or tenant in the key. A missing tenant is how one customer sees another's data.
+- Do not cache errors, refusals or answers that were cut off.
+- With a temperature above 0, users who press "regenerate" want a new answer. Skip the cache for them.
+- If SSDiskDB cannot be reached, call the model. A cache should never be the reason a request fails.

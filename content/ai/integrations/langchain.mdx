@@ -1,0 +1,131 @@
+---
+title: "LangChain Cache Backend and Chat History"
+description: "Use SSDiskDB as a LangChain cache backend and chat message history: a short tested adapter for LLM responses and messages, or a Redis library."
+keywords: ["LangChain cache backend","LangChain chat history","LangChain Redis alternative","LLM cache database"]
+slug: /ai/integrations/langchain/
+sidebar_label: "LangChain"
+sidebar_position: 1
+---
+
+**Kind:** example adapter, or a Redis library. Not an official integration. Tested with `langchain-core` 1.9.
+
+```mermaid
+flowchart LR
+    A[Chain or agent] --> M[Chat model]
+    M -->|lookup / update| C[SSDiskDBCache]
+    A -->|messages| H[SSDiskDBHistory]
+    C & H --> S[(SSDiskDB)]
+```
+
+## Response cache and chat history {#adapter}
+
+LangChain asks a cache for two methods, `lookup` and `update`, and a chat history for `messages`, `add_messages` and `clear`.
+
+```bash
+pip install ssdiskdb langchain-core
+```
+
+```python framework
+import hashlib
+import os
+
+import ssdiskdb
+from langchain_core.caches import BaseCache
+from langchain_core.chat_history import BaseChatMessageHistory
+from langchain_core.load import dumps, loads
+from langchain_core.messages import AIMessage, HumanMessage, message_to_dict, messages_from_dict
+
+
+class SSDiskDBCache(BaseCache):
+    def __init__(self, db, ttl_ms=None, prefix="ai:cache:langchain"):
+        self.db, self.ttl_ms, self.prefix = db, ttl_ms, prefix
+
+    def _key(self, prompt, llm_string):
+        # llm_string holds the model and its settings, so another model is another key
+        return f"{self.prefix}:{hashlib.sha256(f'{llm_string}|{prompt}'.encode()).hexdigest()}"
+
+    def lookup(self, prompt, llm_string):
+        stored = self.db.get(self._key(prompt, llm_string))
+        return None if stored is None else [loads(item, allowed_objects="all") for item in stored]
+
+    def update(self, prompt, llm_string, return_val):
+        self.db.set(self._key(prompt, llm_string), [dumps(item) for item in return_val], ttl_ms=self.ttl_ms)
+
+    def clear(self, **kwargs):
+        for key in list(self.db.scan_iter(match=f"{self.prefix}:*")):
+            self.db.delete(key)
+
+
+class SSDiskDBHistory(BaseChatMessageHistory):
+    def __init__(self, db, chat_id, ttl_ms=None):
+        self.db, self.key, self.ttl_ms = db, f"ai:chat:{chat_id}:messages", ttl_ms
+
+    @property
+    def messages(self):
+        return messages_from_dict(self.db.lrange(self.key, 0, -1))
+
+    def add_messages(self, messages):
+        self.db.rpush(self.key, *[message_to_dict(message) for message in messages])
+        if self.ttl_ms:
+            self.db.expire(self.key, self.ttl_ms)
+
+    def clear(self):
+        self.db.delete(self.key)
+
+
+if __name__ == "__main__":
+    from langchain_core.language_models import FakeListChatModel  # stands in for a real model
+
+    db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+    model = FakeListChatModel(responses=["first answer", "second answer"], cache=SSDiskDBCache(db, ttl_ms=86_400_000))
+    print(model.invoke("What is a B-tree?").content)
+    print(model.invoke("What is a B-tree?").content)  # from the cache
+    print(model.invoke("What is a heap?").content)
+
+    history = SSDiskDBHistory(db, "c1")
+    history.add_messages([HumanMessage("Hello"), AIMessage("Hi!")])
+    print([message.content for message in SSDiskDBHistory(db, "c1").messages])
+    db.close()
+```
+
+```text output
+first answer
+first answer
+second answer
+['Hello', 'Hi!']
+```
+
+Use the cache for every model with `langchain_core.globals.set_llm_cache(SSDiskDBCache(db))`.
+
+:::warning Only read a cache that you trust
+`loads` with `allowed_objects="all"` creates LangChain objects from stored text. Use a server ID that only this application writes to.
+:::
+
+## With a Redis library {#redis}
+
+`RedisCache` of `langchain-community` uses plain Redis commands and works with the [Redis port](/docs/resp/). That package is no longer actively maintained, so prefer the adapter above for new code.
+
+`RedisChatMessageHistory` of the same package does **not** work: it stops with `KeyError: 'cluster_enabled'`, because SSDiskDB's answer to `INFO` has no cluster section. Use the `SSDiskDBHistory` class above.
+
+```python framework
+import os
+from langchain_community.cache import RedisCache
+from langchain_core.language_models import FakeListChatModel
+from redis import Redis
+
+url = os.environ["REDIS_URL"]  # redis://my-app:<api-key>@localhost:6379
+model = FakeListChatModel(responses=["first answer", "second answer"], cache=RedisCache(Redis.from_url(url), ttl=3600))  # seconds
+print(model.invoke("Hello").content, "|", model.invoke("Hello").content)
+```
+
+```text output
+first answer | first answer
+```
+
+`RedisCache.clear()` runs `FLUSHDB`, which deletes **all** keys of that server ID.
+
+## Limits {#limits}
+
+- Only equal prompts hit. `RedisSemanticCache` needs vector search and does not work.
+- The methods are synchronous. LangChain runs them in a thread for `ainvoke`.
+- See [response caching](/docs/ai/caching/responses/) for what must not be cached.

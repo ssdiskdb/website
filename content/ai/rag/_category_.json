@@ -1,0 +1,10 @@
+{
+  "label": "RAG infrastructure",
+  "position": 4,
+  "link": {
+    "type": "generated-index",
+    "title": "RAG Infrastructure",
+    "description": "The storage around your vector database: chunk texts, search results, copies of embeddings and ingestion state.",
+    "slug": "/ai/rag/"
+  }
+}

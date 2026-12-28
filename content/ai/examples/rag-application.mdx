@@ -1,0 +1,133 @@
+---
+title: "Build a RAG Application with a Vector Database"
+description: "Tutorial: a RAG application with document processing, embedding and retrieval caches in SSDiskDB, next to a separate vector database for the search."
+keywords: ["build a RAG application","RAG caching database","embedding cache","RAG tutorial Python"]
+slug: /ai/examples/rag-application/
+sidebar_label: "RAG application"
+sidebar_position: 3
+---
+
+Ask questions about your own documents. SSDiskDB does the storing and caching; a **vector database does the search**.
+
+```mermaid
+flowchart TD
+    subgraph Add documents
+    D[Document] --> C[Chunks]
+    C --> EC{Embedding cached?}
+    EC -->|no| EM[Embedding model]
+    EM --> VI[(Vector database)]
+    EC -->|yes| VI
+    C --> S[(SSDiskDB: texts)]
+    end
+    subgraph Answer questions
+    Q[Question] --> RC{Search cached?}
+    RC -->|no| VS[Search the vector database]
+    RC -->|yes| T[Load texts]
+    VS --> T
+    T --> L[LLM] --> A[Answer with sources]
+    end
+```
+
+## The program {#program}
+
+Three parts are stand-ins, so that the program runs alone: `embed`, `call_model`, and `VectorIndex`, a small class in memory. In your application, `VectorIndex` is a client for pgvector, Qdrant, Milvus, Chroma or another vector database.
+
+```python runnable
+import hashlib
+import json
+import math
+import os
+from array import array
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+WORDS = ["ssd", "ram", "log", "backup"]
+embedded = searches = 0
+
+def embed(texts):  # stands in for an embedding model: counts some words
+    global embedded
+    embedded += len(texts)
+    return [[text.lower().count(word) + 0.01 for word in WORDS] for text in texts]
+
+class VectorIndex:  # stands in for a vector database
+    def __init__(self):
+        self.rows = {}
+    def add(self, id, vector):
+        self.rows[id] = vector
+    def search(self, vector, count):
+        global searches
+        searches += 1
+        score = lambda other: sum(a * b for a, b in zip(vector, other)) / (math.hypot(*vector) * math.hypot(*other))
+        return sorted(self.rows, key=lambda id: -score(self.rows[id]))[:count]
+
+def call_model(question, context):  # stands in for your LLM
+    return f"According to [{context[0]['source']}]: {context[0]['text']}"
+
+sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+
+def embeddings(texts):
+    keys = [f"ai:cache:embedding:words-v1:{sha(text)}" for text in texts]
+    found = db.mget(keys)
+    missing = [i for i, value in enumerate(found) if value is None]
+    if missing:
+        for i, vector in zip(missing, embed([texts[i] for i in missing])):
+            found[i] = array("f", vector).tobytes()
+            db.set(keys[i], found[i])
+    return [array("f", value) for value in found]
+
+def add_document(index, document_id, text):
+    if db.hget(f"ai:rag:{document_id}:state", "hash") == sha(text):
+        return "unchanged"
+    chunks = text.split("\n")
+    db.hmset(f"ai:rag:{document_id}:chunks", {str(i): chunk for i, chunk in enumerate(chunks)})
+    for i, vector in enumerate(embeddings(chunks)):
+        index.add(f"{document_id}#{i}", vector)
+    db.hset(f"ai:rag:{document_id}:state", "hash", sha(text))
+    db.incr("ai:rag:index:docs:version")  # older search results are now out of use
+    return "added"
+
+def answer(index, question):
+    version = db.get("ai:rag:index:docs:version") or 0
+    key = f"ai:cache:retrieval:docs:{version}:{sha(question.lower().strip())}"
+    ids = db.get(key)
+    if ids is None:
+        ids = index.search(embeddings([question])[0], 2)
+        db.set(key, ids, ttl_ms=6 * 3600 * 1000)
+    context = []
+    for id in ids:
+        document_id, number = id.split("#")
+        text = db.hget(f"ai:rag:{document_id}:chunks", number)
+        if text is not None:
+            context.append({"source": document_id, "text": text})
+    return call_model(question, context)
+
+index = VectorIndex()
+print(add_document(index, "storage.md", "An SSD keeps data without power.\nRAM is faster but forgets."))
+print(add_document(index, "storage.md", "An SSD keeps data without power.\nRAM is faster but forgets."))
+print(answer(index, "What does an SSD do?"))
+print(answer(index, "what does an SSD do?"))
+print("texts embedded:", embedded, "| searches:", searches)
+db.close()
+```
+
+```text output
+added
+unchanged
+According to [storage.md]: An SSD keeps data without power.
+According to [storage.md]: An SSD keeps data without power.
+texts embedded: 3 | searches: 1
+```
+
+## How it works {#how}
+
+1. **Unchanged documents cost nothing**: their hash is compared first.
+2. **Each text is embedded once**, two chunks and one question here.
+3. **The second question skips both** the embedding model and the vector database.
+4. **Adding a document changes the version**, so no old search result is used again.
+
+## Before production {#production}
+
+- Cut documents by meaning, with some overlap, not by line.
+- When a new version of a document has fewer chunks, delete the old chunks here and in the vector database.
+- Filter by the user's permissions in the search **and** when you load the texts, and put them in the cache key.
+- Process documents in a [queue](/docs/ai/agents/task-queues/), and keep [the state of each](/docs/ai/rag/document-processing/).

@@ -1,0 +1,200 @@
+---
+title: "LangGraph Checkpoint Storage on Disk"
+description: "Save LangGraph checkpoints in SSDiskDB with a tested example checkpointer: resume threads after a restart, wait for humans and go back in history."
+keywords: ["LangGraph checkpoint storage","LangGraph checkpointer","AI checkpoint storage","LangGraph persistence"]
+slug: /ai/integrations/langgraph/
+sidebar_label: "LangGraph"
+sidebar_position: 2
+---
+
+**Kind:** example adapter. Not an official integration. Tested with `langgraph` 1.3 and `langgraph-checkpoint` 4.4.
+
+A checkpointer lets a graph stop and continue: after a crash, or when it waits for a person.
+
+```mermaid
+sequenceDiagram
+    participant G as LangGraph
+    participant C as SSDiskDBSaver
+    participant S as SSDiskDB
+    G->>C: put(checkpoint) after each step
+    C->>S: hset
+    Note over G: restart
+    G->>C: get_tuple(thread_id)
+    C->>S: newest checkpoint
+    S-->>G: continue here
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:langgraph:{thread}:{namespace}` | hash | checkpoint ID → checkpoint, metadata, parent |
+| `ai:langgraph:{thread}:{namespace}:{checkpoint}` | hash | results of steps that were not finished |
+
+## The checkpointer {#adapter}
+
+```bash
+pip install ssdiskdb langgraph
+```
+
+```python framework
+import asyncio
+import os
+from base64 import b64decode, b64encode
+from typing import TypedDict
+from urllib.parse import quote
+
+import ssdiskdb
+from langgraph.checkpoint.base import (
+    WRITES_IDX_MAP, BaseCheckpointSaver, CheckpointTuple, get_checkpoint_id, get_checkpoint_metadata)
+
+
+class SSDiskDBSaver(BaseCheckpointSaver):
+    def __init__(self, db):
+        super().__init__()
+        self.db = db
+
+    def _key(self, thread_id, namespace):
+        return f"ai:langgraph:{quote(str(thread_id), safe='')}:{quote(namespace, safe='')}"
+
+    def _dump(self, value):
+        kind, data = self.serde.dumps_typed(value)
+        return [kind, b64encode(data).decode()]
+
+    def _load(self, stored):
+        return self.serde.loads_typed((stored[0], b64decode(stored[1])))
+
+    def _tuple(self, thread_id, namespace, checkpoint_id, row):
+        def config(id):
+            return {"configurable": {"thread_id": thread_id, "checkpoint_ns": namespace, "checkpoint_id": id}}
+        writes = self.db.hgetall(f"{self._key(thread_id, namespace)}:{checkpoint_id}").values()
+        writes = sorted(writes, key=lambda write: (write["path"], write["task"], write["index"]))
+        return CheckpointTuple(
+            config=config(checkpoint_id),
+            checkpoint=self._load(row["checkpoint"]),
+            metadata=self._load(row["metadata"]),
+            parent_config=config(row["parent"]) if row["parent"] else None,
+            pending_writes=[(write["task"], write["channel"], self._load(write["value"])) for write in writes])
+
+    def get_tuple(self, config):
+        thread_id = config["configurable"]["thread_id"]
+        namespace = config["configurable"].get("checkpoint_ns", "")
+        key = self._key(thread_id, namespace)
+        # Checkpoint IDs grow with time, so the largest is the newest
+        checkpoint_id = get_checkpoint_id(config) or max(self.db.hkeys(key), default=None)
+        row = self.db.hget(key, checkpoint_id) if checkpoint_id else None
+        return self._tuple(thread_id, namespace, checkpoint_id, row) if row else None
+
+    def list(self, config, *, filter=None, before=None, limit=None):
+        if config is None:
+            raise ValueError("pass a config with a thread_id")
+        thread_id = config["configurable"]["thread_id"]
+        namespace = config["configurable"].get("checkpoint_ns", "")
+        only, older_than = get_checkpoint_id(config), get_checkpoint_id(before) if before else None
+        for checkpoint_id, row in sorted(self.db.hgetall(self._key(thread_id, namespace)).items(), reverse=True):
+            if (only and checkpoint_id != only) or (older_than and checkpoint_id >= older_than):
+                continue
+            found = self._tuple(thread_id, namespace, checkpoint_id, row)
+            if filter and any(found.metadata.get(name) != value for name, value in filter.items()):
+                continue
+            if limit is not None:
+                if limit <= 0:
+                    return
+                limit -= 1
+            yield found
+
+    def put(self, config, checkpoint, metadata, new_versions):
+        thread_id, namespace = config["configurable"]["thread_id"], config["configurable"].get("checkpoint_ns", "")
+        self.db.hset(self._key(thread_id, namespace), checkpoint["id"], {
+            "checkpoint": self._dump(checkpoint),
+            "metadata": self._dump(get_checkpoint_metadata(config, metadata)),
+            "parent": config["configurable"].get("checkpoint_id")})
+        return {"configurable": {"thread_id": thread_id, "checkpoint_ns": namespace, "checkpoint_id": checkpoint["id"]}}
+
+    def put_writes(self, config, writes, task_id, task_path=""):
+        settings = config["configurable"]
+        key = f"{self._key(settings['thread_id'], settings.get('checkpoint_ns', ''))}:{settings['checkpoint_id']}"
+        for position, (channel, value) in enumerate(writes):
+            index = WRITES_IDX_MAP.get(channel, position)
+            if index >= 0 and self.db.hexists(key, f"{task_id}:{index}"):
+                continue  # already saved before an interruption
+            self.db.hset(key, f"{task_id}:{index}", {
+                "task": task_id, "path": task_path, "index": index, "channel": channel, "value": self._dump(value)})
+
+    def delete_thread(self, thread_id):
+        for key in list(self.db.scan_iter(match=f"ai:langgraph:{quote(str(thread_id), safe='')}:*")):
+            self.db.delete(key)
+
+    # The same for asyncio: each call runs in a thread
+    async def aget_tuple(self, config):
+        return await asyncio.to_thread(self.get_tuple, config)
+
+    async def alist(self, config, *, filter=None, before=None, limit=None):
+        for found in await asyncio.to_thread(lambda: list(self.list(config, filter=filter, before=before, limit=limit))):
+            yield found
+
+    async def aput(self, *args):
+        return await asyncio.to_thread(self.put, *args)
+
+    async def aput_writes(self, *args):
+        await asyncio.to_thread(self.put_writes, *args)
+
+    async def adelete_thread(self, thread_id):
+        await asyncio.to_thread(self.delete_thread, thread_id)
+
+
+if __name__ == "__main__":
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import Command, interrupt
+
+    class State(TypedDict):
+        topic: str
+        text: str
+
+    def write(state):
+        return {"text": f"Draft about {state['topic']}"}
+
+    def review(state):
+        answer = interrupt("Publish this?")  # stops here until a person answers
+        return {"text": state["text"] + (" (approved)" if answer == "yes" else " (rejected)")}
+
+    def build(db):
+        graph = StateGraph(State)
+        graph.add_node("write", write)
+        graph.add_node("review", review)
+        graph.add_edge(START, "write")
+        graph.add_edge("write", "review")
+        graph.add_edge("review", END)
+        return graph.compile(checkpointer=SSDiskDBSaver(db))
+
+    thread = {"configurable": {"thread_id": "t1"}}
+    with ssdiskdb.connect(os.environ["SSDISKDB_URL"]) as db:
+        build(db).invoke({"topic": "SSDs"}, thread)
+        print("waiting for:", build(db).get_state(thread).next[0])
+
+    # Later, in a new process with a new connection
+    with ssdiskdb.connect(os.environ["SSDISKDB_URL"]) as db:
+        app = build(db)
+        print(app.invoke(Command(resume="yes"), thread)["text"])
+        print("checkpoints:", len(list(app.get_state_history(thread))))
+        app.checkpointer.delete_thread("t1")
+        print("after delete:", app.get_state(thread).values)
+```
+
+```text output
+waiting for: review
+Draft about SSDs (approved)
+checkpoints: 4
+after delete: {}
+```
+
+## Expiry {#ttl}
+
+The adapter keeps every checkpoint. For threads that end, call `delete_thread`, or add `self.db.expire(key, …)` after each `hset`.
+
+## Limits {#limits}
+
+- `list` needs a thread ID, and the beta features of LangGraph (delta channels and transcripts, `prune`, `copy_thread`) are not implemented.
+- Each checkpoint holds the whole state. Keep large files out of the state and store their address.
+- Run one worker for each thread at a time: hold a [lock](/docs/ai/agents/locks/) for the thread ID.
+- `langgraph-checkpoint-redis` does not work with SSDiskDB: it needs RediSearch.
+
+JavaScript: see the [LangGraph.js checkpointer](https://ssdiskdb.js.org/ai/frameworks/#langgraph).

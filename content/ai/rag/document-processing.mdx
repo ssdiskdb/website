@@ -1,0 +1,142 @@
+---
+title: "Document Processing State for RAG Ingestion"
+description: "Track RAG document ingestion with SSDiskDB: know each file's step, skip unchanged files, retry failed ones and continue after a crash."
+keywords: ["RAG ingestion pipeline","document processing state","RAG infrastructure","AI workflow execution tracking"]
+slug: /ai/rag/document-processing/
+sidebar_label: "Document processing state"
+sidebar_position: 4
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Ingestion is a chain: read, cut, embed, index. With ten thousand files, some of them will fail.
+
+## The problem {#problem}
+
+You need to know which files are done, which failed and why, and which changed since yesterday.
+
+## The usual way {#usual}
+
+Run the whole script again and pay for everything twice.
+
+## With SSDiskDB {#how}
+
+Each document has a hash with its content hash and its step. Unchanged files are skipped, and a crashed run continues.
+
+```mermaid
+flowchart TD
+    F[File] --> H{Content changed?}
+    H -->|no| SK[Skip]
+    H -->|yes| R[Read] --> C[Cut] --> E[Embed] --> I[Index] --> D[Done]
+    R & C & E & I -->|save the step| S[(SSDiskDB)]
+    E -->|error| X[Failed: saved with the reason]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:rag:{documentId}:state` | hash | content hash, step, error |
+| `ai:rag:failed` | set | IDs to look at |
+
+Operations: [`hmset`](/docs/commands/hmset/), [`hget`](/docs/commands/hget/), [`sadd`](/docs/commands/sadd/), [`srem`](/docs/commands/srem/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def process(text):  # read, cut, embed, index
+    if not text:
+        raise ValueError("empty file")
+
+def ingest(document_id, text):
+    key = f"ai:rag:{document_id}:state"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    state = db.hgetall(key)
+    if state.get("hash") == digest and state.get("step") == "done":
+        return "unchanged"
+    db.hmset(key, {"hash": digest, "step": "processing"})
+    try:
+        process(text)
+    except ValueError as error:
+        db.hmset(key, {"step": "failed", "error": str(error)})
+        db.sadd("ai:rag:failed", document_id)
+        return "failed"
+    db.hset(key, "step", "done")
+    db.srem("ai:rag:failed", document_id)
+    return "done"
+
+for run in (1, 2):
+    print(f"run {run}:", ingest("a.md", "Hello"), ingest("b.md", ""))
+print("to look at:", db.smembers("ai:rag:failed")[0], "-", db.hget("ai:rag:b.md:state", "error"))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function process_(text) { // read, cut, embed, index
+  if (!text) throw new Error("empty file");
+}
+
+async function ingest(documentId, text) {
+  const key = `ai:rag:${documentId}:state`;
+  const hash = createHash("sha256").update(text).digest("hex");
+  const state = await db.hgetall(key);
+  if (state.hash === hash && state.step === "done") return "unchanged";
+  await db.hmset(key, { hash, step: "processing" });
+  try {
+    await process_(text);
+  } catch (error) {
+    await db.hmset(key, { step: "failed", error: error.message });
+    await db.sadd("ai:rag:failed", [documentId]);
+    return "failed";
+  }
+  await db.hset(key, "step", "done");
+  await db.srem("ai:rag:failed", [documentId]);
+  return "done";
+}
+
+for (const run of [1, 2]) {
+  console.log(`run ${run}:`, await ingest("a.md", "Hello"), await ingest("b.md", ""));
+}
+console.log("to look at:", (await db.smembers("ai:rag:failed"))[0], "-", await db.hget("ai:rag:b.md:state", "error"));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+run 1: done failed
+run 2: unchanged failed
+to look at: b.md - empty file
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry: this is how the next run knows what to skip. Remove it when the document is deleted.
+
+## Benefits and limits {#limits}
+
+- **Good:** a second run costs only the changed and failed files.
+- **Limit:** a set is one record. For more than some thousand failed files, use a sorted set with the time as the score.
+
+## In production {#production}
+
+- Run files through a [task queue](/docs/ai/agents/task-queues/), with the content hash in the job ID, so that the same version is never processed twice at once.
+- Add the versions of your cutter and embedding model to the hash. When they change, all files are processed again, as they should be.
+- After a successful index update, increase the [index version](/docs/ai/rag/retrieval-caching/).

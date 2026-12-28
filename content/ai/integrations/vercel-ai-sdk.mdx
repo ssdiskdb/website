@@ -1,0 +1,105 @@
+---
+title: "Vercel AI SDK Chat Persistence and Cache"
+description: "Persist Vercel AI SDK chats in SSDiskDB and cache model responses with a middleware: tested code for chat routes, generateText and Next.js apps."
+keywords: ["Vercel AI SDK persistence","AI SDK chat history","AI SDK cache middleware","AI conversation storage"]
+slug: /ai/integrations/vercel-ai-sdk/
+sidebar_label: "Vercel AI SDK"
+sidebar_position: 6
+---
+
+**Kind:** example adapter. Not an official integration. Tested with `ai` 6.
+
+```mermaid
+flowchart TD
+    B[useChat in the browser] -->|chat ID + messages| R[Route handler]
+    R --> M[Cache middleware]
+    M -->|miss| L[LLM]
+    R -->|onFinish: save messages| S[(SSDiskDB)]
+    M <--> S
+    S -->|open the chat again| B
+```
+
+## Save chats and cache answers {#example}
+
+`saveChat` runs in `onFinish`, when the answer is complete. The middleware answers repeated `generateText` calls from the database.
+
+```bash
+npm install @manojgowdain/ssdiskdb ai
+```
+
+```js framework
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+import { convertToModelMessages, generateText, streamText, wrapLanguageModel } from "ai";
+import { MockLanguageModelV3, simulateReadableStream } from "ai/test"; // stands in for a real model
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+export const loadChat = async (chatId) => (await db.get(`ai:chat:${chatId}:ui`)) ?? [];
+export const saveChat = (chatId, messages) =>
+  db.set(`ai:chat:${chatId}:ui`, messages, { ttl: 90 * 24 * 3600 * 1000 });
+
+export const cacheMiddleware = {
+  specificationVersion: "v3",
+  wrapGenerate: async ({ doGenerate, params, model }) => {
+    const { abortSignal, headers, ...request } = params; // these do not change the answer
+    const text = JSON.stringify([model.provider, model.modelId, request]);
+    const key = `ai:cache:llm:${createHash("sha256").update(text).digest("hex")}`;
+    const hit = await db.get(key);
+    if (hit !== undefined) return hit;
+    const { content, finishReason, usage, warnings } = await doGenerate();
+    const answer = { content, finishReason, usage, warnings };
+    await db.set(key, answer, { ttl: 24 * 3600 * 1000 });
+    return answer;
+  }
+};
+
+// The body of app/api/chat/route.ts
+export async function POST(request, model) {
+  const { id, messages } = await request.json();
+  const result = streamText({ model, messages: await convertToModelMessages(messages) });
+  return result.toUIMessageStreamResponse({
+    originalMessages: messages,
+    onFinish: ({ messages }) => saveChat(id, messages)
+  });
+}
+
+const usage = { inputTokens: { total: 3 }, outputTokens: { total: 1 } };
+const finishReason = { unified: "stop", raw: "stop" };
+let calls = 0;
+const model = new MockLanguageModelV3({
+  doGenerate: async () => (calls++, { content: [{ type: "text", text: "A tree for disks." }], finishReason, usage, warnings: [] }),
+  doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+    { type: "text-start", id: "1" }, { type: "text-delta", id: "1", delta: "Hi Asha!" }, { type: "text-end", id: "1" },
+    { type: "finish", finishReason, usage }
+  ] }) })
+});
+
+const messages = [{ id: "m1", role: "user", parts: [{ type: "text", text: "Hello, I am Asha" }] }];
+const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ id: "c1", messages }) }), model);
+await response.text(); // the browser reads the stream
+for (const { role, parts } of await loadChat("c1")) console.log(`${role}: ${parts.findLast((part) => part.type === "text").text}`);
+
+const cached = wrapLanguageModel({ model, middleware: cacheMiddleware });
+await generateText({ model: cached, prompt: "What is a B-tree?" });
+console.log((await generateText({ model: cached, prompt: "What is a B-tree?" })).text, "| model calls:", calls);
+await db.close();
+```
+
+```text output
+user: Hello, I am Asha
+assistant: Hi Asha!
+A tree for disks. | model calls: 1
+```
+
+## In a Next.js app {#nextjs}
+
+- Connect once in a module, as in the [Next.js guide](https://ssdiskdb.js.org/frameworks/nextjs/), and import `db` in the route.
+- The default client needs the **Node.js runtime**, not the Edge runtime.
+- Serverless functions need a server that they can reach over the network, with [TLS](/docs/security/tls/).
+- Check that the chat ID belongs to the signed-in user before you load or save it. The ID comes from the browser.
+
+## Limits {#limits}
+
+- The middleware caches `generateText`. For `streamText`, add `wrapStream`, as the AI SDK documentation shows, and store the parts of the stream.
+- When a user closes the page in the middle of an answer, `onFinish` may not run. Call `result.consumeStream()` if the answer must be saved anyway.

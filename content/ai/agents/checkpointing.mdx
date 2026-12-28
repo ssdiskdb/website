@@ -1,0 +1,147 @@
+---
+title: "AI Agent Checkpointing and Crash Recovery"
+description: "Save AI agent checkpoints on disk with SSDiskDB and continue after a crash: checkpoint every step, resume at the right one and do no step twice."
+keywords: ["AI checkpoint storage","AI agent checkpointing","agent crash recovery","LangGraph checkpoint storage"]
+slug: /ai/agents/checkpointing/
+sidebar_label: "Checkpointing and recovery"
+sidebar_position: 2
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+An agent that fails at step 9 of 10 should not pay for steps 1 to 8 again.
+
+## The problem {#problem}
+
+Long runs meet deploys, crashes and rate limits. Without checkpoints, every interruption starts from the beginning, repeats the model calls, and may repeat actions such as sending mail.
+
+## The usual way {#usual}
+
+Start again, or write a file on the worker's own disk, which is of no use when another machine takes over.
+
+## With SSDiskDB {#how}
+
+After each step, save its number and result together. When a worker starts, it looks for a checkpoint first.
+
+```mermaid
+flowchart TD
+    S[Worker starts] --> C{Checkpoint in SSDiskDB?}
+    C -->|no| ONE[Begin at step 1]
+    C -->|yes| N[Begin after the saved step]
+    ONE --> R[Run a step]
+    N --> R
+    R --> W[(Save step number and result)]
+    W --> D{More steps?}
+    D -->|yes| R
+    D -->|no| E[Finished]
+    R -.->|crash| S
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:agent:{runId}:checkpoint` | string (JSON) | next step and everything needed to continue |
+
+Operations: [`get`](/docs/commands/get/), [`set`](/docs/commands/set/). One `set` replaces the whole checkpoint at once, so you never read half of it.
+
+## Example {#example}
+
+The program stops itself in the middle and starts again.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+STEPS = ["read the issue", "write a fix", "run the tests", "open a pull request"]
+
+def run(run_id, crash_at=None):
+    key = f"ai:agent:{run_id}:checkpoint"
+    state = db.get(key) or {"next": 0, "results": []}
+    print(f"starting at step {state['next'] + 1}")
+    while state["next"] < len(STEPS):
+        step = STEPS[state["next"]]
+        if state["next"] == crash_at:
+            raise RuntimeError("the worker was stopped")
+        print("  ", step)
+        state["results"].append(f"{step}: ok")
+        state["next"] += 1
+        db.set(key, state)
+    db.expire(key, 7 * 24 * 3600 * 1000)
+    return state["results"]
+
+try:
+    run("r1", crash_at=2)
+except RuntimeError as error:
+    print("crash:", error)
+print("finished steps:", len(run("r1")))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const STEPS = ["read the issue", "write a fix", "run the tests", "open a pull request"];
+
+async function run(runId, crashAt) {
+  const key = `ai:agent:${runId}:checkpoint`;
+  const state = (await db.get(key)) ?? { next: 0, results: [] };
+  console.log(`starting at step ${state.next + 1}`);
+  while (state.next < STEPS.length) {
+    const step = STEPS[state.next];
+    if (state.next === crashAt) throw new Error("the worker was stopped");
+    console.log("  ", step);
+    state.results.push(`${step}: ok`);
+    state.next++;
+    await db.set(key, state);
+  }
+  await db.expire(key, 7 * 24 * 3600 * 1000);
+  return state.results;
+}
+
+try {
+  await run("r1", 2);
+} catch (error) {
+  console.log("crash:", error.message);
+}
+console.log("finished steps:", (await run("r1")).length);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+starting at step 1
+   read the issue
+   write a fix
+crash: the worker was stopped
+starting at step 3
+   run the tests
+   open a pull request
+finished steps: 4
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry until the run ends. By default a write is confirmed when the operating system has it, so it survives a crash of the program or the server process, but the last moments can be lost in a power cut. For checkpoints that must survive that too, turn on synchronous writes: see [durability](/docs/architecture/storage-durability/).
+
+## Benefits and limits {#limits}
+
+- **Good:** another machine can continue the run, because the checkpoint is not on the worker.
+- **Limit:** if the worker dies **after** an action and **before** the save, the step runs again. Give actions an [idempotency key](/docs/ai/keys-and-data/#idempotency).
+- **Limit:** this saves your application's state, not the inside of a model or a process.
+
+## In production {#production}
+
+- Let only one worker run a checkpoint: hold a [lock](/docs/ai/agents/locks/) for the run ID, or start runs from a [queue](/docs/ai/agents/task-queues/), which gives a crashed worker's job to another one.
+- Save a version number in the checkpoint. After a deploy, new code can then recognise and convert an old one.
+- To go back in time, keep one key for each step (`…:checkpoint:{0001}`) and delete old ones.
+- Using LangGraph? See the [checkpointer example](/docs/ai/integrations/langgraph/).

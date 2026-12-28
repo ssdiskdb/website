@@ -29,6 +29,7 @@ Everything about SSDiskDB is here: the server, every language, the dashboard and
 
 | I want to | Go to |
 | --- | --- |
+| build an AI application or agent | [AI applications](/docs/ai/overview/) |
 | learn what a feature does | [Features](/docs/features/) |
 | follow steps for one task | [Guides](/docs/guides/) and [recipes by language](/docs/how-to/) |
 | look up one operation | [Commands A–Z](/docs/commands/) |
@@ -38,4 +39,4 @@ Everything about SSDiskDB is here: the server, every language, the dashboard and
 | upgrade from 0.5 to 1.0 | [Upgrade guide](/docs/guides/upgrade-to-1-0/) |
 | solve a problem | [Troubleshooting](/docs/troubleshooting/) and [questions](/docs/questions/) |
 
-Using an AI coding assistant? Give it the [guide for AI agents](/ai/).
+Using an AI coding assistant? Give it the [guide for coding agents](/ai/#setup).

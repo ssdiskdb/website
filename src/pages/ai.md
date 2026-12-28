@@ -1,9 +1,20 @@
 ---
-title: "SSDiskDB for AI Agents: Install and Use It"
-description: "Give this page to Claude Code, Cursor, Copilot or another AI agent: it installs SSDiskDB, connects your app in any language and follows the rules."
+title: "Persistent Memory for AI Apps, and Coding Agent Setup"
+description: "SSDiskDB is disk-backed memory, caching and state for AI applications and agents. Let Claude Code, Cursor or Copilot install and use it with this guide."
 ---
 
-# SSDiskDB for AI agents
+# SSDiskDB — Persistent Memory Infrastructure for AI Applications
+
+SSDiskDB is an open-source, disk-backed database designed to provide persistent memory, caching and operational state management for AI applications, large language models and autonomous agents.
+
+| You want to | Go to |
+| --- | --- |
+| **Build an AI application** with memory, caching, agents or RAG | [AI applications](/docs/ai/overview/): use cases, diagrams and tested code |
+| **Let a coding agent install and use SSDiskDB** in your project | [Set it up with a coding agent](#setup), below |
+
+Popular: [LLM response caching](/docs/ai/caching/responses/), [conversation history](/docs/ai/memory/conversation-history/), [agent checkpoints](/docs/ai/agents/checkpointing/), [RAG](/docs/ai/examples/rag-application/), [LangChain](/docs/ai/integrations/langchain/) and [LangGraph](/docs/ai/integrations/langgraph/).
+
+## Set it up with a coding agent {#setup}
 
 Copy this into Claude Code, Cursor, Copilot or another coding agent:
 
@@ -20,7 +31,7 @@ To have your agent remember it, put these lines in `CLAUDE.md`, `AGENTS.md`, `.c
 - Expiry times are in milliseconds.
 ```
 
-The rest of this page is for the agent.
+**The rest of this page is for the agent.** If the project is an AI application, also read [AI applications](/docs/ai/overview/) and the [rules for keys and private data](/docs/ai/keys-and-data/).
 
 ## What it is {#what}
 

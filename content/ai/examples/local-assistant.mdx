@@ -1,0 +1,101 @@
+---
+title: "Build a Local AI Assistant with Memory"
+description: "Tutorial: a private AI assistant on your own computer with Ollama and SSDiskDB: chat history, remembered facts and no cloud service at all."
+keywords: ["local AI assistant","offline AI storage","self-hosted AI memory","Ollama tutorial"]
+slug: /ai/examples/local-assistant/
+sidebar_label: "Local AI assistant"
+sidebar_position: 5
+---
+
+An assistant that runs on your computer, works without the internet, and still knows you next week.
+
+```mermaid
+flowchart TD
+    subgraph Your computer
+    T[Terminal] --> P[assistant.py]
+    P -->|messages| O[Ollama: the model]
+    P -->|history and facts| S[(SSDiskDB on your SSD)]
+    end
+    S -.->|optional backup| B[(Your own storage)]
+```
+
+## Why on your own computer {#why}
+
+- Your conversations stay on your disk.
+- No account, no price for each message, and it works on a train.
+- RAM is scarce when a model runs on the same machine. SSDiskDB keeps its data on disk, and `--memory` limits how much RAM it uses as a cache.
+
+The price is quality and speed: a small local model is weaker and slower than a large hosted one.
+
+## Prepare {#prepare}
+
+1. [Install SSDiskDB](/docs/guides/how-to-install-ssdiskdb/) and add the application: `ssdiskdb server add assistant`.
+2. Install [Ollama](https://ollama.com/) and load a model: `ollama pull llama3.2`.
+3. `pip install ssdiskdb`
+
+## The program {#program}
+
+Save it as `assistant.py` and start it with `python assistant.py`.
+
+```python
+import json
+import os
+import urllib.request
+import ssdiskdb
+
+OLLAMA = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+MODEL = os.environ.get("MODEL", "llama3.2")
+HISTORY, FACTS = "ai:chat:local:messages", "ai:user:me:memory"
+
+def ask_model(messages):
+    body = json.dumps({"model": MODEL, "messages": messages, "stream": False}).encode()
+    request = urllib.request.Request(f"{OLLAMA}/api/chat", body, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.load(response)["message"]["content"]
+
+def reply(db, text):
+    if text.startswith("/remember "):
+        name, _, fact = text.removeprefix("/remember ").partition(" ")
+        db.hset(FACTS, name, fact)
+        return f"I will remember your {name}."
+    if text.startswith("/forget "):
+        return "Forgotten." if db.hdel(FACTS, text.removeprefix("/forget ").strip()) else "I did not know that."
+    if text == "/clear":
+        db.delete(HISTORY)
+        return "History deleted."
+    facts = "; ".join(f"{name}: {fact}" for name, fact in db.hgetall(FACTS).items())
+    system = {"role": "system", "content": f"You are a helpful assistant. Facts about the user: {facts or 'none'}."}
+    question = {"role": "user", "content": text}
+    answer = ask_model([system, *db.lrange(HISTORY, -20, -1), question])
+    db.rpush(HISTORY, question, {"role": "assistant", "content": answer})
+    return answer
+
+if __name__ == "__main__":
+    with ssdiskdb.connect(os.environ["SSDISKDB_URL"]) as db:
+        print(f"{db.llen(HISTORY)} messages from earlier. /remember, /forget, /clear; Ctrl+C to end.")
+        try:
+            while True:
+                print(reply(db, input("> ")))
+        except (KeyboardInterrupt, EOFError):
+            print("\nSee you next time.")
+```
+
+```text title="Example"
+> /remember name Asha
+I will remember your name.
+> What is my name?
+Your name is Asha.
+```
+
+The answers of a model differ from run to run. We checked the program against a stand-in that answers in Ollama's format.
+
+## Offline and in the cloud {#hybrid}
+
+Many teams run both: small tasks locally, hard ones on a hosted model. Keep the memory in one place that you control, and send the hosted model only what it needs. See [local and cloud together](/docs/ai/architecture/#hybrid).
+
+SSDiskDB does not copy data between computers by itself. To move your assistant, make a [backup](/docs/features/backup-restore/) and restore it on the other one.
+
+## Keep it private {#privacy}
+
+- The server listens on your own computer only, unless you change that.
+- The data on disk is not encrypted by SSDiskDB. Turn on disk encryption (BitLocker, FileVault or LUKS), and set a password for backups.

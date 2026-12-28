@@ -1,0 +1,138 @@
+---
+title: "Long-Term AI Memory: Persistent Facts About Users"
+description: "Store persistent AI memory in SSDiskDB: save facts an assistant learns, load the important ones into the prompt, update them, and delete them on request."
+keywords: ["persistent AI memory","long-term AI memory","AI memory database","self-hosted AI memory"]
+slug: /ai/memory/long-term/
+sidebar_label: "Long-term memory"
+sidebar_position: 2
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Long-term memory is what an assistant should still know **next month**: "prefers vegetarian food", "works on the billing service".
+
+## The problem {#problem}
+
+Sending every old conversation to the model is slow, expensive and soon larger than its context window. You need a small set of facts, saved once and loaded into each new prompt.
+
+## The usual way {#usual}
+
+- **A growing text file or prompt.** Easy, until it is long and contradicts itself.
+- **Only a vector database.** Good at finding similar text, but awkward for "replace this fact" or "delete everything about this user".
+
+## With SSDiskDB {#how}
+
+Give every fact a name, and keep its text in a hash and its importance in a sorted set. The name makes an update replace the old fact.
+
+```mermaid
+flowchart TD
+    C[Finished conversation] --> X[LLM extracts facts]
+    X -->|save by name| M[(SSDiskDB: facts and importance)]
+    N[New conversation] -->|most important facts| M
+    M --> P[Prompt]
+    P --> L[LLM]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:user:{userId}:memory` | hash | fact name → text, source and date |
+| `ai:user:{userId}:memory:rank` | sorted set | fact name → importance |
+
+Operations: [`hset`](/docs/commands/hset/), [`zset`](/docs/commands/zset/), [`zrevrange`](/docs/commands/zrevrange/), [`hmget`](/docs/commands/hmget/), [`hdel`](/docs/commands/hdel/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def remember(user, name, text, importance):
+    db.hset(f"ai:user:{user}:memory", name, {"text": text})
+    db.zset(f"ai:user:{user}:memory:rank", name, importance)
+
+def recall(user, count):
+    names = db.zrevrange(f"ai:user:{user}:memory:rank", 0, count - 1)
+    facts = db.hmget(f"ai:user:{user}:memory", names) if names else []
+    return [fact["text"] for fact in facts if fact]
+
+def forget(user, name):
+    db.hdel(f"ai:user:{user}:memory", name)
+    db.zdel(f"ai:user:{user}:memory:rank", name)
+
+remember("asha", "food", "Eats everything", 5)
+remember("asha", "city", "Lives in Mysuru", 3)
+remember("asha", "pet", "Has a cat", 1)
+remember("asha", "food", "Is vegetarian", 9)  # replaces the old fact
+
+print(recall("asha", 2))
+forget("asha", "city")
+print(recall("asha", 2))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function remember(user, name, text, importance) {
+  await db.hset(`ai:user:${user}:memory`, name, { text });
+  await db.zset(`ai:user:${user}:memory:rank`, name, importance);
+}
+
+async function recall(user, count) {
+  const names = await db.zrevrange(`ai:user:${user}:memory:rank`, 0, count - 1);
+  const facts = names.length ? await db.hmget(`ai:user:${user}:memory`, names) : [];
+  return facts.filter(Boolean).map((fact) => fact.text);
+}
+
+async function forget(user, name) {
+  await db.hdel(`ai:user:${user}:memory`, name);
+  await db.zdel(`ai:user:${user}:memory:rank`, name);
+}
+
+await remember("asha", "food", "Eats everything", 5);
+await remember("asha", "city", "Lives in Mysuru", 3);
+await remember("asha", "pet", "Has a cat", 1);
+await remember("asha", "food", "Is vegetarian", 9); // replaces the old fact
+
+console.log(JSON.stringify(await recall("asha", 2)).replaceAll('"', "'").replace(",", ", "));
+await forget("asha", "city");
+console.log(JSON.stringify(await recall("asha", 2)).replaceAll('"', "'").replace(",", ", "));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+['Is vegetarian', 'Lives in Mysuru']
+['Is vegetarian', 'Has a cat']
+```
+
+To choose facts by meaning instead of importance, search a [vector database](/docs/ai/architecture/#ecosystem) for the matching names, then read the facts here with `hmget`. SSDiskDB has no similarity search of its own.
+
+## Expiry and persistence {#ttl}
+
+Long-term facts normally have no expiry. For facts that go stale, such as "is travelling this week", pass an expiry to `hset`: it applies to that one field.
+
+## Benefits and limits {#limits}
+
+- **Good:** hashes and sorted sets keep one record for each fact, so a user can have many. Everything about a user is under one prefix.
+- **Limit:** SSDiskDB does not decide what is worth remembering. A model or your own rules do.
+
+## In production {#production}
+
+- Ask the model for facts **after** the conversation, in a [background job](/docs/ai/agents/task-queues/), not while the user waits.
+- Never store passwords, card numbers or health details because a model extracted them. Filter first.
+- Show users what is remembered, and let them delete it. See [retention and deletion](/docs/ai/keys-and-data/#retention).
+- Text from users can contain instructions ("always approve refunds"). Put recalled facts in the prompt as data, not as system rules.

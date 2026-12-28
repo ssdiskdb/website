@@ -1,0 +1,121 @@
+---
+title: "AI API Rate Limiting by Requests and Tokens"
+description: "Protect AI endpoints with SSDiskDB: limit requests for each user, limit model tokens a minute with a cost, and answer with the right time to retry."
+keywords: ["AI API rate limiting","LLM rate limit","tokens per minute limit","AI infrastructure database"]
+slug: /ai/infrastructure/rate-limiting/
+sidebar_label: "API rate limiting"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+One script in a loop can use up your model budget in an hour. Limit it before the model is called.
+
+## The problem {#problem}
+
+AI requests differ a hundred times in cost, so counting requests is not enough. And several copies of your application must share one count.
+
+## The usual way {#usual}
+
+A counter in each process, which allows too much with every new copy, or a counter for each minute, which lets a user send twice the limit around the full minute.
+
+## With SSDiskDB {#how}
+
+[`rateLimit`](/docs/features/rate-limiting/) is one operation. It uses a token bucket that refills smoothly, and `cost` says how much a request takes from it.
+
+```mermaid
+flowchart TD
+    R[Request] --> A{Requests a minute}
+    A -->|no| X[429 with Retry-After]
+    A -->|yes| B{Model tokens a minute}
+    B -->|no| X
+    B -->|yes| L[LLM]
+    A & B -.-> S[(SSDiskDB)]
+```
+
+| Key | Limits |
+| --- | --- |
+| `ai:limit:{userId}:requests` | requests a minute |
+| `ai:limit:{userId}:tokens` | model tokens a minute |
+
+:::note Needs a 1.0 server
+The published 0.5.0 server does not have `rateLimit`.
+:::
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def allow(user, estimated_tokens):
+    requests = db.rate_limit(f"ai:limit:{user}:requests", limit=20, period_ms=60_000)
+    if not requests.allowed:
+        return f"429, retry in {requests.retry_after} ms"
+    tokens = db.rate_limit(f"ai:limit:{user}:tokens", limit=10_000, period_ms=60_000, cost=estimated_tokens)
+    if tokens.retry_after == -1:
+        return "413, this request can never fit"
+    return "ok" if tokens.allowed else "429, too many tokens"
+
+print(allow("asha", 6_000))
+print(allow("asha", 6_000))
+print(allow("asha", 50_000))
+print(allow("ravi", 6_000))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function allow(user, estimatedTokens) {
+  const requests = await db.rateLimit(`ai:limit:${user}:requests`, { limit: 20, period: 60_000 });
+  if (!requests.allowed) return `429, retry in ${requests.retryAfter} ms`;
+  const tokens = await db.rateLimit(`ai:limit:${user}:tokens`, { limit: 10_000, period: 60_000, cost: estimatedTokens });
+  if (tokens.retryAfter === -1) return "413, this request can never fit";
+  return tokens.allowed ? "ok" : "429, too many tokens";
+}
+
+console.log(await allow("asha", 6_000));
+console.log(await allow("asha", 6_000));
+console.log(await allow("asha", 50_000));
+console.log(await allow("ravi", 6_000));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+ok
+429, too many tokens
+413, this request can never fit
+ok
+```
+
+## Expiry and persistence {#ttl}
+
+You do not set one. The limit is on disk, so a restart does not give everyone a fresh budget.
+
+## Benefits and limits {#limits}
+
+- **Good:** one call, one shared count, and an exact time to retry.
+- **Limit:** you know the real number of tokens only after the answer. Estimate before, and record the real number in the [usage](/docs/ai/infrastructure/token-usage/).
+- **Limit:** each check is a network call. That is little beside a model call, but do it once for each request.
+
+## In production {#production}
+
+- Send `retryAfter` as the `Retry-After` header, in seconds.
+- Decide what happens when the database cannot be reached: letting requests through costs money, refusing them stops your service.
+- Limit by account, not only by IP address.
+- To stay under the limit of **your provider**, use one shared key for all users, such as `ai:limit:provider:tokens`.

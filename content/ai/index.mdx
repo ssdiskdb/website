@@ -1,0 +1,117 @@
+---
+title: "Persistent Memory Infrastructure for AI Applications"
+description: "SSDiskDB is an open-source, disk-backed database for AI memory, LLM caching and agent state. See use cases, architecture, tested code and limits."
+keywords: ["AI memory database","AI agent database","LLM cache database","disk-backed AI database","Redis alternative for AI","open-source AI memory infrastructure"]
+slug: /ai/overview/
+sidebar_label: "Overview"
+sidebar_position: 0
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+import CardGrid from "@site/src/components/CardGrid";
+
+**SSDiskDB is an open-source, disk-backed database designed to provide persistent memory, caching and operational state management for AI applications, large language models and autonomous agents.**
+
+A model forgets everything after each call. SSDiskDB is where your application keeps what must not be forgotten: conversations, facts, cached answers, agent checkpoints and waiting work. It keeps them on SSD, and the most used values in RAM.
+
+```mermaid
+flowchart TD
+    A[AI application] --> B[Agent or workflow]
+    B --> C[LLM]
+    B --> E[Vector database]
+    B --> D[(SSDiskDB)]
+    D --> F[Conversations and memory]
+    D --> G[Response cache]
+    D --> H[Agent state and checkpoints]
+    D --> I[Task queues and locks]
+    D --> J[Tool results]
+```
+
+## What you can build {#use-cases}
+
+<CardGrid cards={[
+  { title: "AI memory", to: "/docs/ai/memory/short-term/", text: "Sessions, long-term facts, conversations and preferences that survive a restart." },
+  { title: "LLM caching", to: "/docs/ai/caching/responses/", text: "Do not pay twice for the same answer, embedding or tool call." },
+  { title: "AI agents", to: "/docs/ai/agents/checkpointing/", text: "State, checkpoints, messages, task queues and locks." },
+  { title: "RAG", to: "/docs/ai/rag/chunk-storage/", text: "Chunk texts and caches beside your vector database." },
+  { title: "AI infrastructure", to: "/docs/ai/infrastructure/rate-limiting/", text: "Limits, token usage, inference queues, prompts and model settings." },
+  { title: "Framework integrations", to: "/docs/ai/integrations/", text: "LangChain, LangGraph, CrewAI, LlamaIndex, AutoGen, Vercel AI SDK, Ollama and MCP." },
+  { title: "Tutorials", to: "/docs/ai/examples/chat-application/", text: "A chat application, a coding agent, RAG, a multi-agent system and a local assistant." },
+  { title: "Architecture", to: "/docs/ai/architecture/", text: "What belongs in SSDiskDB, and what belongs somewhere else." },
+]} />
+
+## Start in two minutes {#start}
+
+[Install the server](/docs/guides/how-to-install-ssdiskdb/), then the client: `pip install ssdiskdb` or `npm install @manojgowdain/ssdiskdb`.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])  # ssdiskdb://<api-key>@localhost:8972/my-app
+
+db.rpush("ai:chat:c1:messages", {"role": "user", "content": "My name is Asha"})
+db.set("ai:cache:llm:3f2a", {"text": "Hello Asha!"}, ttl_ms=86_400_000)
+
+print(db.lrange("ai:chat:c1:messages", -10, -1)[0]["content"])
+print(db.get("ai:cache:llm:3f2a")["text"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL); // ssdiskdb://<api-key>@localhost:8972/my-app
+
+await db.rpush("ai:chat:c1:messages", [{ role: "user", content: "My name is Asha" }]);
+await db.set("ai:cache:llm:3f2a", { text: "Hello Asha!" }, { ttl: 86_400_000 });
+
+console.log((await db.lrange("ai:chat:c1:messages", -10, -1))[0].content);
+console.log((await db.get("ai:cache:llm:3f2a")).text);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+My name is Asha
+Hello Asha!
+```
+
+Go, Rust, HTTP and Redis libraries: [other languages](/docs/ai/languages/).
+
+## Why on disk {#benefits}
+
+- **Memory that stays.** Conversations and checkpoints are still there after a restart.
+- **Less RAM.** AI data is large and mostly idle. RAM holds only what is read often, within a limit.
+- **Fewer repeated model calls.** Large caches can live for weeks.
+- **Agents that recover.** Another worker continues from the last checkpoint.
+- **Yours.** You host it. Prompts and conversations stay on your server.
+- **One server for several jobs.** Cache, queue, locks and rate limits, with expiry on every key.
+- **Your language.** Clients for JavaScript, Python and Go, HTTP for the rest, and most Redis libraries.
+
+How much time or money this saves depends on how often your requests repeat. We have no benchmark of AI workloads yet, so we give no number. General speed is on the [benchmarks page](/docs/architecture/benchmarks/).
+
+## What it is not {#not}
+
+- It does **not** run or train models.
+- It has **no vector similarity search**. Use a [vector database](/docs/ai/architecture/#ecosystem) beside it.
+- It does not hold a model's internal **KV cache**. That lives in the inference server. ["Prompt caching"](/docs/ai/caching/prompts/) here means text.
+- It is **one server**, without replication. See [limitations](/docs/architecture/limitations/).
+
+## Which version {#version}
+
+Memory, caches, checkpoints, usage counters and prompts work with server 0.5 and 1.0. **Queues, locks, topics, Pub/Sub for remote clients and rate limits need a [1.0 server](/docs/ssdiskdb-1-0/).** Pages that need it say so.
+
+:::tip Do you want a coding agent to install SSDiskDB?
+These pages are about building AI applications. To let Claude Code, Cursor or Copilot add SSDiskDB to your project, give it the [guide for coding agents](/ai/#setup).
+:::

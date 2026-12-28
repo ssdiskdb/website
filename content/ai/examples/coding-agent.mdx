@@ -1,0 +1,116 @@
+---
+title: "Build an Autonomous Coding Agent that Recovers"
+description: "Tutorial: an autonomous coding agent with tasks, checkpoints, stored tool results and progress in SSDiskDB, which continues after it was interrupted."
+keywords: ["autonomous coding agent","AI agent checkpointing","agent crash recovery","AI agent state management"]
+slug: /ai/examples/coding-agent/
+sidebar_label: "Autonomous coding agent"
+sidebar_position: 2
+---
+
+A coding agent runs for a long time: read files, edit, run tests, repeat. This one survives being stopped at any step.
+
+```mermaid
+flowchart TD
+    T[Task] --> K[Take the lock for the run]
+    K --> C[Load the checkpoint]
+    C --> D[LLM chooses the next action]
+    D --> R{Result already stored?}
+    R -->|yes| U[Use it]
+    R -->|no| X[Run the tool, store the result]
+    U --> S[(Checkpoint and progress)]
+    X --> S
+    S --> E{Finished?}
+    E -->|no| D
+    E -->|yes| F[Done]
+```
+
+## What is stored {#data}
+
+| Key | Holds |
+| --- | --- |
+| `ai:run:{run}:checkpoint` | step number and the actions so far |
+| `ai:run:{run}:tool:{step}` | the result of each tool call |
+| `ai:run:{run}:progress` | stream of messages for people |
+| lock `run:{run}` | only one worker on a run |
+
+## The program {#program}
+
+`choose_action` stands in for the model, and `run_tool` for real tools. The program stops itself **after** the tests ran and **before** the checkpoint was saved, which is the hardest moment. The lock needs a [1.0 server](/docs/ssdiskdb-1-0/).
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+tool_runs = []
+
+def choose_action(actions):  # your model decides from the actions so far
+    plan = ["read_file main.py", "edit_file main.py", "run_tests", "finish"]
+    return plan[len(actions)]
+
+def run_tool(action):  # your tools, in a sandbox
+    tool_runs.append(action)
+    return "3 tests passed" if action == "run_tests" else "ok"
+
+def run_agent(run_id, stop_after=None):
+    checkpoint = f"ai:run:{run_id}:checkpoint"
+    progress = f"ai:run:{run_id}:progress"
+    with db.with_lock(f"run:{run_id}", wait=1_000):
+        state = db.get(checkpoint) or {"actions": [], "status": "running"}
+        print(f"start at step {len(state['actions']) + 1}")
+        while state["status"] == "running":
+            action = choose_action(state["actions"])
+            if action == "finish":
+                state["status"] = "done"
+            else:
+                step = len(state["actions"]) + 1
+                result_key = f"ai:run:{run_id}:tool:{step}"
+                stored = db.get(result_key)
+                if stored is None or stored["action"] != action:
+                    stored = {"action": action, "result": run_tool(action)}
+                    db.set(result_key, stored)
+                if step == stop_after:
+                    raise KeyboardInterrupt
+                state["actions"].append(stored)
+                db.xadd(progress, {"step": step, "text": f"{action}: {stored['result']}"})
+            db.set(checkpoint, state)
+        return state
+
+try:
+    run_agent("fix-42", stop_after=3)
+except KeyboardInterrupt:
+    print("interrupted")
+
+state = run_agent("fix-42")
+print(state["status"], "| tools run:", len(tool_runs))
+for entry in db.xrange("ai:run:fix-42:progress"):
+    print(entry.fields["step"], entry.fields["text"])
+db.close()
+```
+
+```text output
+start at step 1
+interrupted
+start at step 3
+done | tools run: 3
+1 read_file main.py: ok
+2 edit_file main.py: ok
+3 run_tests: 3 tests passed
+```
+
+## How it works {#how}
+
+1. **The tool result is saved before the checkpoint.** After the interruption, step 3 finds its result and does not run the tests again.
+2. **The lock** stops a second worker from continuing a run that is still alive. If the worker crashes, the lock ends by itself after 30 seconds.
+3. **The progress stream** lets a web page follow along: read it with `xread` from the last ID it saw.
+
+There is still one gap: a tool that ran, but whose result was not saved because the machine died in between. For actions that must not happen twice, such as opening a pull request, let the tool check first whether it was done.
+
+## Next steps {#next}
+
+- Start runs from a [task queue](/docs/ai/agents/task-queues/), so that a crashed run is picked up without a person.
+- [Cache read-only tools](/docs/ai/caching/tool-responses/) between runs, with the commit hash in the key.
+- Add a limit of steps and [tokens](/docs/ai/infrastructure/token-usage/) for each run.
+- Run tools in a sandbox. SSDiskDB stores state; it does not protect your computer from generated code.
+
+JavaScript: [the same agent](https://ssdiskdb.js.org/ai/agents/).

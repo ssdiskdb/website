@@ -1,0 +1,10 @@
+{
+  "label": "LLM caching",
+  "position": 2,
+  "link": {
+    "type": "generated-index",
+    "title": "LLM Caching",
+    "description": "Cache what is slow and expensive in AI applications: model answers, prompts, embeddings and the results of tools.",
+    "slug": "/ai/caching/"
+  }
+}

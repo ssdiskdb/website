@@ -1,0 +1,10 @@
+{
+  "label": "AI memory",
+  "position": 1,
+  "link": {
+    "type": "generated-index",
+    "title": "AI Memory",
+    "description": "Give AI chats and agents a memory on disk: sessions, long-term facts, conversation history and user preferences.",
+    "slug": "/ai/memory/"
+  }
+}

@@ -19,6 +19,8 @@ sidebar_position: 9
 - Sorted-set scores must be finite numbers. `zcard` and rank queries count index rows, so they are O(n) in the set size (range queries are not).
 - Keys, hash fields and sorted-set members are UTF-8 strings; values can be any JSON value or binary data.
 
+- There is no vector index and no similarity search. For AI applications, use a [vector database beside SSDiskDB](/docs/ai/architecture/#ecosystem).
+
 ## Transactions {#transactions}
 
 `atomic()` covers string keys and hash fields only; `MULTI`/`EXEC` is not atomic. See [transactions](/docs/features/transactions/).
@@ -39,4 +41,4 @@ Full backups only; incremental backups need a change feed the LevelDB binding do
 
 ## Not planned in this roadmap {#not-planned}
 
-Official clients beyond [Node.js, Python, Go, Rust and Java](/docs/sdks/), an MCP server and ORM integrations are not planned. Other languages can use the [HTTP API](/docs/rest-api/), [gRPC](/docs/grpc/) or their Redis library.
+Official clients beyond [Node.js, Python, Go, Rust and Java](/docs/sdks/) and ORM integrations are not planned. An MCP server and vector search are ideas on the [AI roadmap](/docs/ai/roadmap/); neither exists yet. Other languages can use the [HTTP API](/docs/rest-api/), [gRPC](/docs/grpc/) or their Redis library.

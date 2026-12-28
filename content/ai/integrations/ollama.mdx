@@ -1,0 +1,60 @@
+---
+title: "Ollama Memory: Persistent Chats for Local Models"
+description: "Give local Ollama models a persistent memory with SSDiskDB: conversation history on your own disk, no cloud account, and answers that survive a restart."
+keywords: ["Ollama memory","local AI assistant","self-hosted AI memory","offline AI application storage"]
+slug: /ai/integrations/ollama/
+sidebar_label: "Ollama"
+sidebar_position: 7
+---
+
+**Kind:** SDK in your code. Not an official integration. Ollama needs no adapter: you send it the messages, and SSDiskDB keeps them.
+
+```mermaid
+flowchart LR
+    subgraph Your computer
+    A[Your program] -->|messages| O[Ollama]
+    O -->|answer| A
+    A <-->|history| S[(SSDiskDB)]
+    end
+```
+
+## Example {#example}
+
+```bash
+pip install ssdiskdb
+ollama pull llama3.2
+```
+
+```python
+import json
+import os
+import urllib.request
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+OLLAMA = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+
+def ask(chat_id, text, model="llama3.2"):
+    key = f"ai:chat:{chat_id}:messages"
+    question = {"role": "user", "content": text}
+    body = {"model": model, "messages": db.lrange(key, -20, -1) + [question], "stream": False}
+    request = urllib.request.Request(f"{OLLAMA}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        answer = json.load(response)["message"]
+    db.rpush(key, question, {"role": "assistant", "content": answer["content"]})
+    return answer["content"]
+
+print(ask("home", "My name is Asha."))
+print(ask("home", "What is my name?"))
+db.close()
+```
+
+Run it twice: the second time, the model already knows the name. This program was checked against a stand-in that answers in Ollama's format, not with every model.
+
+## Good to know {#notes}
+
+- Both messages are saved after the answer, so a failed call leaves no half conversation.
+- Local models often have a small context window. Send the last messages and a [summary](/docs/ai/memory/conversation-history/), not everything.
+- Cache [embeddings](/docs/ai/caching/embeddings/) from Ollama as well: on a laptop they take noticeable time.
+
+The full program is in [build a local AI assistant](/docs/ai/examples/local-assistant/).

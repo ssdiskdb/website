@@ -1,0 +1,135 @@
+---
+title: "Distributed Locks for Concurrent AI Agents"
+description: "Stop two AI agents from doing the same work: distributed locks in SSDiskDB with automatic expiry, fencing tokens and limits for several holders."
+keywords: ["distributed lock AI agents","concurrent agents","AI agent coordination","fencing token"]
+slug: /ai/agents/locks/
+sidebar_label: "Distributed locks"
+sidebar_position: 5
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Two agents that edit the same file at the same time produce a mess. A lock lets one work while the other waits.
+
+## The problem {#problem}
+
+Agents run on several machines, so a lock inside one process does not help. And an agent that crashes while it holds a lock must not block the others forever.
+
+## The usual way {#usual}
+
+A "locked" column in a table, with a cleanup job for rows that were never unlocked, or no lock and luck.
+
+## With SSDiskDB {#how}
+
+A [lock](/docs/features/locks/) is a lease. It is renewed while your code runs, and it ends by itself if the agent disappears.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent A
+    participant S as SSDiskDB
+    participant B as Agent B
+    A->>S: lock "file:main.py"
+    S-->>A: yes, token 1
+    B->>S: lock "file:main.py"
+    S-->>B: wait
+    A->>A: edit the file
+    A->>S: release
+    S-->>B: yes, token 2
+```
+
+| Lock name | Protects |
+| --- | --- |
+| `repo:{repoId}:file:{path}` | one file |
+| `run:{runId}` | one agent run |
+| `model:{name}` with a `limit` | the number of calls at the same time |
+
+:::note Needs a 1.0 server
+Locks are part of [SSDiskDB 1.0](/docs/ssdiskdb-1-0/).
+:::
+
+## Example {#example}
+
+Three agents want to add a line. Each reads, thinks and writes. Without the lock, lines would get lost.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import threading
+import time
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+db.set("ai:doc:plan", [])
+
+def agent(name):
+    with db.with_lock("doc:plan", wait=20_000):
+        lines = db.get("ai:doc:plan")
+        time.sleep(0.05)  # the model is thinking
+        db.set("ai:doc:plan", lines + [name])
+
+agents = [threading.Thread(target=agent, args=(name,)) for name in ("ann", "bob", "cy")]
+for thread in agents:
+    thread.start()
+for thread in agents:
+    thread.join()
+print("lines:", len(db.get("ai:doc:plan")))
+
+# At most two calls to a scarce model at once
+holders = [db.lock("model:big", limit=2).acquire() for _ in range(3)]
+print("calls allowed:", sum(lease is not None for lease in holders))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+await db.set("ai:doc:plan", []);
+
+async function agent(name) {
+  await db.withLock("doc:plan", async () => {
+    const lines = await db.get("ai:doc:plan");
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the model is thinking
+    await db.set("ai:doc:plan", [...lines, name]);
+  }, { wait: 20_000 });
+}
+
+await Promise.all(["ann", "bob", "cy"].map(agent));
+console.log("lines:", (await db.get("ai:doc:plan")).length);
+
+// At most two calls to a scarce model at once
+const holders = [];
+for (let i = 0; i < 3; i++) holders.push(await db.lock("model:big", { limit: 2 }).acquire());
+console.log("calls allowed:", holders.filter((lease) => lease !== null).length);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+lines: 3
+calls allowed: 2
+```
+
+## Expiry and persistence {#ttl}
+
+The `ttl` of a lock (30 seconds by default) is how long the others wait after a crash. `with_lock` and `withLock` renew it, so it does not limit how long your work may take.
+
+## Benefits and limits {#limits}
+
+- **Good:** no cleanup job, and waiting agents get the lock when it is free.
+- **Limit:** an agent that freezes longer than the `ttl` loses its lock and may not notice. The fencing token helps: pass it along with the write, and refuse an older one.
+- **Limit:** the lock server is one machine. While it is down, nobody can take a lock.
+
+## In production {#production}
+
+- Lock the smallest thing possible: a file, not the repository.
+- Often you do not need a lock. [`atomic` and `cas`](/docs/features/transactions/) change values safely without waiting, and a [queue](/docs/ai/agents/task-queues/) gives each task to one worker.
+- Do not hold a lock while you wait for a person.

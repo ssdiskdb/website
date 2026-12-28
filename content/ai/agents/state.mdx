@@ -1,0 +1,135 @@
+---
+title: "AI Agent State Management and Workflow Tracking"
+description: "Keep AI agent state outside the process with SSDiskDB: track workflow steps, update state without lost writes, and show progress while an agent runs."
+keywords: ["AI agent state management","AI agent database","AI workflow execution tracking","shared agent state"]
+slug: /ai/agents/state/
+sidebar_label: "Agent state"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+An agent run has a state: the goal, the current step, what is done, what failed. Keep it where other programs can see it.
+
+## The problem {#problem}
+
+An agent can work for minutes or hours. If its state lives in local variables, nobody can see what it does, and nothing is left when it stops.
+
+## The usual way {#usual}
+
+Log lines to read afterwards, or a table with one row for each run that several workers overwrite.
+
+## With SSDiskDB {#how}
+
+A hash for the state, and a stream for the history. The state answers "where is it now?", the stream answers "how did it get there?".
+
+```mermaid
+stateDiagram-v2
+    [*] --> planning
+    planning --> running
+    running --> waiting: needs a human
+    waiting --> running: approved
+    running --> done
+    running --> failed
+    done --> [*]
+    failed --> [*]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:workflow:{workflowId}:status` | hash | status, current step, agent, start time |
+| `ai:workflow:{workflowId}:events` | stream | every change, with its time |
+
+Operations: [`atomic`](/docs/commands/atomic/), [`hgetall`](/docs/commands/hgetall/), [`xadd`](/docs/commands/xadd/), [`xrange`](/docs/commands/xrange/).
+
+## Example {#example}
+
+`atomic` with a check changes the status only if it is still what you expect. Two workers can then never move the same run twice.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def move(workflow, before, after, **fields):
+    key = f"ai:workflow:{workflow}:status"
+    writes = [{"type": "hset", "key": key, "field": name, "value": value}
+              for name, value in {"status": after, **fields}.items()]
+    result = db.atomic(writes, checks=[{"key": key, "field": "status", "equals": before}])
+    if result.ok:
+        db.xadd(f"ai:workflow:{workflow}:events", {"from": before, "to": after})
+    return result.ok
+
+db.hset("ai:workflow:w1:status", "status", "planning")
+print("worker A:", "started" if move("w1", "planning", "running", step="read files") else "too late")
+print("worker B:", "started" if move("w1", "planning", "running", step="read files") else "too late")
+move("w1", "running", "done", step="finished")
+
+state = db.hgetall("ai:workflow:w1:status")
+print(state["status"], "|", state["step"])
+for event in db.xrange("ai:workflow:w1:events"):
+    print(event.fields["from"], "->", event.fields["to"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function move(workflow, before, after, fields = {}) {
+  const key = `ai:workflow:${workflow}:status`;
+  const operations = Object.entries({ status: after, ...fields })
+    .map(([field, value]) => ({ type: "hset", key, field, value }));
+  const { ok } = await db.atomic({ checks: [{ key, field: "status", equals: before }], operations });
+  if (ok) await db.xadd(`ai:workflow:${workflow}:events`, { from: before, to: after });
+  return ok;
+}
+
+await db.hset("ai:workflow:w1:status", "status", "planning");
+console.log("worker A:", (await move("w1", "planning", "running", { step: "read files" })) ? "started" : "too late");
+console.log("worker B:", (await move("w1", "planning", "running", { step: "read files" })) ? "started" : "too late");
+await move("w1", "running", "done", { step: "finished" });
+
+const state = await db.hgetall("ai:workflow:w1:status");
+console.log(state.status, "|", state.step);
+for (const { fields } of await db.xrange("ai:workflow:w1:events", "-", "+")) {
+  console.log(fields.from, "->", fields.to);
+}
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+worker A: started
+worker B: too late
+done | finished
+planning -> running
+running -> done
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry while a run is active: a run that waits a week for approval must not vanish. When it ends, set one, for example 30 days, with [`expire`](/docs/commands/expire/) on both keys.
+
+## Benefits and limits {#limits}
+
+- **Good:** a web page, a command line and another agent can all read the same state.
+- **Limit:** `atomic` covers string keys and hash fields. The stream entry is written after it, so a crash between the two can lose one history entry, but never the state.
+- **Limit:** a stream is one record, rewritten on every change. Keep some hundred events for each run, not every token.
+
+## In production {#production}
+
+- Save a heartbeat time with each step. A run that is `running` with an old heartbeat has crashed: [recover it](/docs/ai/agents/checkpointing/).
+- Keep large results in their own keys and store only the key here.
+- Runs of many users: put the tenant in the key. See [keys and data](/docs/ai/keys-and-data/).

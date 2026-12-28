@@ -1,0 +1,147 @@
+---
+title: "RAG Retrieval Cache with Safe Invalidation"
+description: "Cache RAG retrieval results in SSDiskDB: skip repeated embedding and vector searches, and make every old result invalid when the index changes."
+keywords: ["RAG caching database","retrieval cache","RAG cache invalidation","vector search cache"]
+slug: /ai/rag/retrieval-caching/
+sidebar_label: "Retrieval caching"
+sidebar_position: 2
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+A repeated question needs neither a new embedding nor a new vector search.
+
+## The problem {#problem}
+
+Each question costs an embedding call, a vector search and often a reranking model. Popular questions pay for all of it every time.
+
+## The usual way {#usual}
+
+Search every time, or cache with a short expiry and accept old results after documents change.
+
+## With SSDiskDB {#how}
+
+Put a version number of the index in every key. When documents change, increase it: all old results are out of use at once, without looking for them.
+
+```mermaid
+flowchart TD
+    Q[Question] --> K[Key = index version + hash]
+    K --> G{Stored?}
+    G -->|yes| H[Chunk IDs]
+    G -->|no| V[Embed, search, rerank]
+    V --> S[(SSDiskDB)] --> H
+    D[Documents changed] -->|incr version| K
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:rag:index:{index}:version` | counter | grows with every change of the index |
+| `ai:cache:retrieval:{index}:{version}:{hash}` | string (JSON) | chunk IDs and scores |
+
+Operations: [`incr`](/docs/commands/incr/), [`get`](/docs/commands/get/), [`set`](/docs/commands/set/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import json
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+searches = 0
+
+def vector_search(question, filters):  # your embedding model and vector database
+    global searches
+    searches += 1
+    return [{"chunk": "doc1:4", "score": 0.91}]
+
+def retrieve(index, question, filters):
+    version = db.get(f"ai:rag:index:{index}:version") or 0
+    normal = " ".join(question.lower().split())
+    digest = hashlib.sha256(json.dumps([normal, filters], sort_keys=True).encode()).hexdigest()
+    key = f"ai:cache:retrieval:{index}:{version}:{digest}"
+    hits = db.get(key)
+    if hits is None:
+        hits = vector_search(question, filters)
+        db.set(key, hits, ttl_ms=6 * 3600 * 1000)
+    return hits
+
+retrieve("docs", "What is an SSD?", {"team": "a"})
+retrieve("docs", "  what is an SSD? ", {"team": "a"})
+print("searches:", searches)
+retrieve("docs", "What is an SSD?", {"team": "b"})
+print("another team:", searches)
+db.incr("ai:rag:index:docs:version")  # documents were added
+retrieve("docs", "What is an SSD?", {"team": "a"})
+print("after a change:", searches)
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+let searches = 0;
+
+async function vectorSearch(question, team) { // your embedding model and vector database
+  searches++;
+  return [{ chunk: "doc1:4", score: 0.91 }];
+}
+
+async function retrieve(index, question, { team }) {
+  const version = (await db.get(`ai:rag:index:${index}:version`)) ?? 0;
+  const normal = question.toLowerCase().trim().replace(/\s+/g, " ");
+  const digest = createHash("sha256").update(JSON.stringify([normal, team])).digest("hex");
+  const key = `ai:cache:retrieval:${index}:${version}:${digest}`;
+  let hits = await db.get(key);
+  if (hits === undefined) {
+    hits = await vectorSearch(question, team);
+    await db.set(key, hits, { ttl: 6 * 3600 * 1000 });
+  }
+  return hits;
+}
+
+await retrieve("docs", "What is an SSD?", { team: "a" });
+await retrieve("docs", "  what is an SSD? ", { team: "a" });
+console.log("searches:", searches);
+await retrieve("docs", "What is an SSD?", { team: "b" });
+console.log("another team:", searches);
+await db.incr("ai:rag:index:docs:version"); // documents were added
+await retrieve("docs", "What is an SSD?", { team: "a" });
+console.log("after a change:", searches);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+searches: 1
+another team: 2
+after a change: 3
+```
+
+## Expiry and persistence {#ttl}
+
+The version makes results correct. The expiry removes results of old versions from the disk; some hours are enough.
+
+## Benefits and limits {#limits}
+
+- **Good:** invalidation is one `incr`, however many results are stored.
+- **Limit:** if documents change every few seconds, the cache is always empty. Then use a short expiry instead of a version, and accept slightly old results.
+- **Limit:** only the same question hits, after cleaning spaces and capitals.
+
+## In production {#production}
+
+- **Everything that filters the search belongs in the key**, above all the user's permissions.
+- Increase the version **after** the vector database shows the change.
+- Cache chunk IDs, not texts. A deleted chunk then disappears from answers at once.

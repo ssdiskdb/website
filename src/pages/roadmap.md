@@ -33,4 +33,8 @@ The engine, dashboard, command line and clients are built, and test releases pas
 
 - A new way to store lists and sets, so that large ones change quickly
 
+**AI features**
+
+- Official adapters for AI frameworks, an MCP server, vector search and more: see the [AI roadmap](/docs/ai/roadmap/), with the status of each
+
 Missing something? [Open an issue](https://github.com/manojgowdain/ssdiskdb/issues).

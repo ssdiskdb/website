@@ -1,0 +1,118 @@
+---
+title: "Model Configuration and Training Metadata Storage"
+description: "Store model configuration and AI training job metadata in SSDiskDB: switch models without a deploy, and keep references to checkpoint files."
+keywords: ["model metadata storage","model registry","AI training job metadata","AI infrastructure database"]
+slug: /ai/infrastructure/model-metadata/
+sidebar_label: "Model metadata"
+sidebar_position: 4
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Which model answers "summarize" today? Where is the newest checkpoint of last night's training? Small facts, read often.
+
+## The problem {#problem}
+
+Model names and settings in code need a deploy for every change. Training runs leave files behind that nobody can match to their settings.
+
+## The usual way {#usual}
+
+Environment variables and a spreadsheet, or a full experiment-tracking product.
+
+## With SSDiskDB {#how}
+
+JSON documents for configurations, a hash for each training run, and a sorted set to find the best checkpoint. The files themselves stay in object storage.
+
+```mermaid
+flowchart TD
+    T[Training job] -->|weights| O[(Object storage)]
+    T -->|metrics, address of the file| S[(SSDiskDB)]
+    S -->|best checkpoint| D[Deployment]
+    O --> D
+    S -->|model for each task| A[Application]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:model:{task}:config` | JSON | model, temperature, limits |
+| `ai:training:{jobId}` | hash | status, data set, settings |
+| `ai:training:{jobId}:checkpoints` | sorted set | file address → score |
+
+Operations: [`jsonset`](/docs/commands/jsonset/), [`jsonget`](/docs/commands/jsonget/), [`hmset`](/docs/commands/hmset/), [`zset`](/docs/commands/zset/), [`zrange`](/docs/commands/zrange/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+# Which model to use, changed without a deploy
+db.jsonset("ai:model:summarize:config", {"model": "small-v1", "options": {"temperature": 0.2}})
+db.jsonset("ai:model:summarize:config", "small-v2", "$.model")
+print("summarize with:", db.jsonget("ai:model:summarize:config", "$.model"))
+
+# A training job reports its checkpoints; the weights are in object storage
+db.hmset("ai:training:run-7", {"status": "running", "dataset": "tickets-2027-01", "learning_rate": 0.0002})
+for step, loss in ((1000, 0.92), (2000, 0.61), (3000, 0.66)):
+    db.zset("ai:training:run-7:checkpoints", f"s3://models/run-7/step-{step}.safetensors", loss)
+db.hset("ai:training:run-7", "status", "done")
+
+best = db.zrange("ai:training:run-7:checkpoints", 0, 0, with_scores=True)[0]
+print("best checkpoint:", best[0], "loss", best[1])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+// Which model to use, changed without a deploy
+await db.jsonset("ai:model:summarize:config", { model: "small-v1", options: { temperature: 0.2 } });
+await db.jsonset("ai:model:summarize:config", "small-v2", "$.model");
+console.log("summarize with:", await db.jsonget("ai:model:summarize:config", "$.model"));
+
+// A training job reports its checkpoints; the weights are in object storage
+await db.hmset("ai:training:run-7", { status: "running", dataset: "tickets-2027-01", learning_rate: 0.0002 });
+for (const [step, loss] of [[1000, 0.92], [2000, 0.61], [3000, 0.66]]) {
+  await db.zset("ai:training:run-7:checkpoints", `s3://models/run-7/step-${step}.safetensors`, loss);
+}
+await db.hset("ai:training:run-7", "status", "done");
+
+const [best] = await db.zrange("ai:training:run-7:checkpoints", 0, 0);
+console.log("best checkpoint:", best, "loss", await db.zscore("ai:training:run-7:checkpoints", best));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+summarize with: small-v2
+best checkpoint: s3://models/run-7/step-2000.safetensors loss 0.61
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry for configurations. When you delete a checkpoint file, remove its reference too.
+
+## Benefits and limits {#limits}
+
+- **Good:** every service sees a change at its next read.
+- **Limit:** SSDiskDB does not train models or run them, and **weights do not belong in it**: a request can hold 16 MiB. Store the address of the file.
+- **Limit:** no charts and no comparison of runs. For that, use an experiment tracker.
+
+## In production {#production}
+
+- Keep the last good configuration in your application, for the case that the database cannot be reached.
+- Save a checksum beside each file address, and check it before you load the file.
+- Changing the model changes the answers. The model name must be part of every [cache key](/docs/ai/caching/responses/).

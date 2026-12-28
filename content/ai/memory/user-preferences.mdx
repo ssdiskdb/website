@@ -1,0 +1,108 @@
+---
+title: "User Preferences for Personalized AI"
+description: "Personalize AI answers with stored user preferences: keep language, tone and permissions in an SSDiskDB hash, and build the system prompt from them."
+keywords: ["AI personalization","user preferences LLM","personalized AI assistant","AI memory database"]
+slug: /ai/memory/user-preferences/
+sidebar_label: "User preferences"
+sidebar_position: 4
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Preferences are settings the user **chose**: language, tone, units, what the assistant may do. Memories are things it **learned**. Keep them apart, because a chosen setting should win.
+
+## The problem {#problem}
+
+Without stored preferences, users repeat "answer in Kannada, keep it short" in every chat.
+
+## The usual way {#usual}
+
+A column in the users table, read on every request. That works. It becomes slow or awkward when several services need it, or when the settings change shape often.
+
+## With SSDiskDB {#how}
+
+One hash for each user, with a field for each setting. Adding a setting needs no migration.
+
+```mermaid
+flowchart LR
+    P[Settings page] -->|hset| S[(SSDiskDB)]
+    S -->|hgetall| A[Application]
+    A -->|system prompt| L[LLM]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:user:{userId}:preferences` | hash | setting → value |
+
+Operations: [`hset`](/docs/commands/hset/), [`hgetall`](/docs/commands/hgetall/), [`hdel`](/docs/commands/hdel/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+DEFAULTS = {"language": "English", "tone": "friendly", "length": "medium"}
+
+def system_prompt(user):
+    settings = {**DEFAULTS, **db.hgetall(f"ai:user:{user}:preferences")}
+    return "Answer in {language}. Tone: {tone}. Length: {length}.".format(**settings)
+
+print(system_prompt("asha"))
+db.hmset("ai:user:asha:preferences", {"language": "Kannada", "length": "short"})
+print(system_prompt("asha"))
+db.hdel("ai:user:asha:preferences", "length")  # back to the default
+print(system_prompt("asha"))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const DEFAULTS = { language: "English", tone: "friendly", length: "medium" };
+
+async function systemPrompt(user) {
+  const s = { ...DEFAULTS, ...(await db.hgetall(`ai:user:${user}:preferences`)) };
+  return `Answer in ${s.language}. Tone: ${s.tone}. Length: ${s.length}.`;
+}
+
+console.log(await systemPrompt("asha"));
+await db.hmset("ai:user:asha:preferences", { language: "Kannada", length: "short" });
+console.log(await systemPrompt("asha"));
+await db.hdel("ai:user:asha:preferences", "length"); // back to the default
+console.log(await systemPrompt("asha"));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+Answer in English. Tone: friendly. Length: medium.
+Answer in Kannada. Tone: friendly. Length: short.
+Answer in Kannada. Tone: friendly. Length: medium.
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry: the user chose these. Delete the key when the account is deleted. If your main database is the source of truth, keep a copy here with an expiry of a few minutes, and delete the copy when the setting changes.
+
+## Benefits and limits {#limits}
+
+- **Good:** one read for all settings, and each field changes on its own.
+- **Limit:** no schema. Your code must refuse unknown settings and values.
+
+## In production {#production}
+
+- Allow only known values. A free-text "tone" goes straight into your system prompt, and users can write instructions there.
+- Never let a preference grant a permission. Check permissions in code.
+- If you [cache responses](/docs/ai/caching/responses/), the preferences are part of the prompt, so they must be part of the cache key.

@@ -1,0 +1,99 @@
+---
+title: "Build a Multi-Agent System with Shared State"
+description: "Tutorial: a multi-agent system with a planner, parallel workers and an editor, coordinated by SSDiskDB queues, shared memory and an atomic counter."
+keywords: ["build a multi-agent system","multi-agent shared memory","agent coordination","multi-agent tutorial Python"]
+slug: /ai/examples/multi-agent-system/
+sidebar_label: "Multi-agent system"
+sidebar_position: 4
+---
+
+A planner splits a topic into parts, several researchers work at the same time, and an editor puts the results together when the last part is ready.
+
+```mermaid
+sequenceDiagram
+    participant P as Planner
+    participant S as SSDiskDB
+    participant R as Researchers
+    participant E as Editor
+    P->>S: 3 research jobs, "3 parts left"
+    S-->>R: one job each
+    R->>S: finding + "one part less"
+    Note over S: the last one brings the count to 0
+    R->>S: one job for the editor
+    S-->>E: job
+    E->>S: read all findings, write the report
+```
+
+## What is stored {#data}
+
+| Name | Used for |
+| --- | --- |
+| queue `research`, queue `edit` | who does what, with retries |
+| `ai:team:{team}:findings` (hash) | shared memory, one field for each part |
+| `ai:team:{team}:left` (counter) | when is everybody finished? |
+| lock `team:{team}:publish` | only one program publishes |
+
+## The program {#program}
+
+All agents run in one program here. In reality each would be its own process, perhaps on its own machine; nothing in the code changes. Queues and locks need a [1.0 server](/docs/ssdiskdb-1-0/).
+
+```python runnable
+import os
+import time
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+research, edit = db.queue("research"), db.queue("edit")
+
+def plan(team, topic, parts):
+    db.set(f"ai:team:{team}:left", len(parts))
+    for part in parts:
+        research.add({"team": team, "topic": topic, "part": part}, job_id=f"{team}-{part}", attempts=3)
+
+def researcher(job):
+    team, part = job["data"]["team"], job["data"]["part"]
+    finding = f"{part} of {job['data']['topic']}"  # your model works here
+    # Save the finding and count down together, once, even if this job runs twice
+    findings = f"ai:team:{team}:findings"
+    done = db.atomic([
+        {"type": "hset", "key": findings, "field": part, "value": finding},
+        {"type": "incr", "key": f"ai:team:{team}:left", "by": -1},
+    ], checks=[{"key": findings, "field": part, "exists": False}])
+    if db.get(f"ai:team:{team}:left") == 0:
+        edit.add({"team": team}, job_id=f"{team}-edit")  # the same ID is added only once
+
+def editor(job):
+    team = job["data"]["team"]
+    findings = db.hgetall(f"ai:team:{team}:findings")
+    with db.with_lock(f"team:{team}:publish"):
+        db.set(f"ai:team:{team}:report", " + ".join(findings[part] for part in sorted(findings)))
+
+workers = [research.process(researcher, concurrency=3), edit.process(editor)]
+plan("t1", "Hampi", ["history", "food", "travel"])
+
+while (report := db.get("ai:team:t1:report")) is None:
+    time.sleep(0.05)
+print("report:", report)
+print("research jobs done:", research.counts()["completed"])
+for worker in workers:
+    worker.stop()
+db.close()
+```
+
+```text output
+report: food of Hampi + history of Hampi + travel of Hampi
+research jobs done: 3
+```
+
+## How it works {#how}
+
+1. **Queues assign the work.** Three researchers run at once, and each part goes to one of them.
+2. **`atomic` counts exactly once.** The finding and the countdown are one write, with a check that the part is new. A job that runs twice changes nothing the second time.
+3. **The last researcher starts the editor.** Two could see 0 at the same moment, but the same `job_id` is added only once.
+4. **No agent waits for another.** Each does its job and ends.
+
+## Next steps {#next}
+
+- Send live progress through [Pub/Sub](/docs/ai/agents/multi-agent/#pubsub).
+- When a part uses up its attempts, its job is `dead` and the count never reaches 0. Watch for dead jobs, or let the last attempt save "not found" as its finding.
+- Set an [expiry](/docs/commands/expire/) on the team's keys when the report is published.

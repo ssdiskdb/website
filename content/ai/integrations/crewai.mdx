@@ -1,0 +1,87 @@
+---
+title: "CrewAI Flow State Storage with SSDiskDB"
+description: "Keep CrewAI flow state in SSDiskDB with a tested example persistence class: resume a flow by its ID on another machine, and share facts between crews."
+keywords: ["CrewAI persistence","CrewAI shared memory","CrewAI flow state","multi-agent shared memory"]
+slug: /ai/integrations/crewai/
+sidebar_label: "CrewAI"
+sidebar_position: 3
+---
+
+**Kind:** example adapter. Not an official integration. Tested with `crewai` 1.15 on Python 3.13.
+
+CrewAI saves the state of a Flow with `@persist`, by default in a SQLite file on the same machine. With this class it goes to SSDiskDB, where every worker can read it.
+
+```mermaid
+flowchart LR
+    F1[Flow on worker 1] -->|save_state after each step| S[(SSDiskDB)]
+    S -->|load_state by flow ID| F2[Flow on worker 2]
+```
+
+## The persistence class {#adapter}
+
+```bash
+pip install ssdiskdb crewai
+```
+
+```python framework-crewai
+import os
+from typing import Any
+
+import ssdiskdb
+from crewai.flow.flow import Flow, listen, start
+from crewai.flow.persistence import FlowPersistence, persist
+from pydantic import BaseModel, PrivateAttr
+
+
+class SSDiskDBPersistence(FlowPersistence):
+    persistence_type: str = "ssdiskdb"
+    _db: Any = PrivateAttr()
+
+    def __init__(self, db):
+        super().__init__()
+        self._db = db
+
+    def init_db(self):
+        pass  # nothing to create
+
+    def save_state(self, flow_uuid, method_name, state_data):
+        state = state_data.model_dump(mode="json") if isinstance(state_data, BaseModel) else dict(state_data)
+        self._db.set(f"ai:crewai:flow:{flow_uuid}", {"after": method_name, "state": state})
+
+    def load_state(self, flow_uuid):
+        saved = self._db.get(f"ai:crewai:flow:{flow_uuid}")
+        return saved["state"] if saved else None
+
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+
+@persist(SSDiskDBPersistence(db))
+class Article(Flow):
+    @start()
+    def research(self):
+        self.state["runs"] = self.state.get("runs", 0) + 1
+
+    @listen(research)
+    def write(self):
+        self.state["text"] = f"draft {self.state['runs']}"
+
+
+if __name__ == "__main__":
+    Article().kickoff(inputs={"id": "article-1"})
+    later = Article()  # for example on another machine
+    later.kickoff(inputs={"id": "article-1"})
+    print("text:", later.state["text"])
+    db.close()
+```
+
+The second flow finds the state of the first one, so it prints `text: draft 2`.
+
+## Share facts between crews {#shared}
+
+Give agents a tool that reads and writes a [shared memory](/docs/ai/agents/multi-agent/), and decide in the tool what they may change. CrewAI's own `memory=True` uses its built-in vector storage; this page does not replace that.
+
+## Limits {#limits}
+
+- The class keeps the latest state only, so `list_state_history` is not available.
+- Pausing for asynchronous human feedback needs three more methods, `save_pending_feedback`, `load_pending_feedback` and `clear_pending_feedback`. They are not in this example.

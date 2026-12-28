@@ -1,0 +1,125 @@
+---
+title: "RAG Document Chunk Storage"
+description: "Store RAG document chunks in SSDiskDB next to your vector database: fetch the text of search hits in one call, replace documents and delete them cleanly."
+keywords: ["RAG chunk storage","RAG document store","RAG caching database","vector database document store"]
+slug: /ai/rag/chunk-storage/
+sidebar_label: "Document chunk storage"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+A vector database finds **which** chunks match. The text of those chunks can live in SSDiskDB.
+
+## The problem {#problem}
+
+RAG needs the text, title and source of each hit. Vector indexes are often kept in RAM, and long texts beside the vectors make them larger and more expensive.
+
+## The usual way {#usual}
+
+- **Everything in the vector database.** Simple, and right for small collections.
+- **Text in a relational database.** Fine too, with one more query for each search.
+
+## With SSDiskDB {#how}
+
+The vector database keeps the vector and a chunk ID. SSDiskDB keeps the text under that ID.
+
+```mermaid
+flowchart TD
+    Q[Question] --> E[Embedding model]
+    E --> V[(Vector database)]
+    V -->|chunk IDs| S[(SSDiskDB)]
+    S -->|texts and sources| P[Prompt]
+    P --> L[LLM]
+    L --> A[Answer with sources]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:rag:{documentId}:chunks` | hash | chunk number → text, page |
+| `ai:rag:{documentId}:info` | hash | title, version, source |
+
+Operations: [`hmset`](/docs/commands/hmset/), [`hget`](/docs/commands/hget/), [`hmget`](/docs/commands/hmget/), [`del`](/docs/commands/del/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def store(document_id, title, chunks):
+    db.delete(f"ai:rag:{document_id}:chunks")  # an older version may have more chunks
+    db.hmset(f"ai:rag:{document_id}:chunks", {str(i): {"text": text} for i, text in enumerate(chunks)})
+    db.hset(f"ai:rag:{document_id}:info", "title", title)
+
+def load(hits):
+    texts = []
+    for document_id, number in hits:
+        chunk = db.hget(f"ai:rag:{document_id}:chunks", str(number))
+        if chunk:  # the document may be gone since the index was built
+            title = db.hget(f"ai:rag:{document_id}:info", "title")
+            texts.append(f"[{title}] {chunk['text']}")
+    return texts
+
+store("doc1", "Storage guide", ["An SSD has no moving parts.", "LevelDB writes a log first."])
+hits = [("doc1", 1), ("doc9", 0)]  # from your vector database
+print("\n".join(load(hits)))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function store(documentId, title, chunks) {
+  await db.del(`ai:rag:${documentId}:chunks`); // an older version may have more chunks
+  await db.hmset(`ai:rag:${documentId}:chunks`, Object.fromEntries(chunks.map((text, i) => [String(i), { text }])));
+  await db.hset(`ai:rag:${documentId}:info`, "title", title);
+}
+
+async function load(hits) {
+  const texts = await Promise.all(hits.map(async ([documentId, number]) => {
+    const chunk = await db.hget(`ai:rag:${documentId}:chunks`, String(number));
+    if (!chunk) return; // the document may be gone since the index was built
+    return `[${await db.hget(`ai:rag:${documentId}:info`, "title")}] ${chunk.text}`;
+  }));
+  return texts.filter(Boolean);
+}
+
+await store("doc1", "Storage guide", ["An SSD has no moving parts.", "LevelDB writes a log first."]);
+const hits = [["doc1", 1], ["doc9", 0]]; // from your vector database
+console.log((await load(hits)).join("\n"));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+[Storage guide] LevelDB writes a log first.
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry: chunks live as long as their document. Keep the original files in [object storage](/docs/ai/architecture/#ecosystem), so that you can cut them again.
+
+## Benefits and limits {#limits}
+
+- **Good:** a smaller vector index, and you can fetch neighbours of a hit (chunk 41 and 43) for more context.
+- **Limit:** two systems can disagree for a moment. Write the text first and the vector second; delete in the opposite order.
+
+## In production {#production}
+
+- Put the version in the document ID (`handbook@7`) and switch readers when the new version is complete. Then nobody reads a document that is half replaced.
+- **Check permissions when you read.** A vector hit does not mean that this user may see the document.
+- The largest request is 16 MiB. Store very long documents in several calls.

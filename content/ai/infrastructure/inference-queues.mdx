@@ -1,0 +1,125 @@
+---
+title: "AI Inference Queues and Job Scheduling"
+description: "Schedule AI inference jobs with SSDiskDB: priorities for paying users, a rate limit for the whole queue, delayed and nightly jobs on scarce GPUs."
+keywords: ["AI inference queue","inference job scheduling","GPU job queue","AI inference task queue"]
+slug: /ai/infrastructure/inference-queues/
+sidebar_label: "Inference queues"
+sidebar_position: 3
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+One GPU, a hundred requests. Something must decide who is next.
+
+## The problem {#problem}
+
+A model server works on a few requests at a time. Without a queue, a burst makes every answer slow, and a nightly batch blocks live users.
+
+## The usual way {#usual}
+
+First come, first served inside the model server, without priorities, and lost when it restarts.
+
+## With SSDiskDB {#how}
+
+Put the requests in a [queue](/docs/features/job-queues/) and let each GPU worker take the next one when it is free.
+
+```mermaid
+flowchart TD
+    L[Live requests, priority 1] --> Q[(Inference queue on disk)]
+    B[Batch jobs, priority 9] --> Q
+    N[Nightly schedule] --> Q
+    Q -->|when free| G1[GPU worker 1]
+    Q -->|when free| G2[GPU worker 2]
+    G1 & G2 --> R[(Results)]
+```
+
+| Option | Use |
+| --- | --- |
+| `priority` | a lower number runs first |
+| `delay` | run later |
+| `repeat` with `cron` | run every night |
+| queue rate limit | stay below a provider's limit |
+
+:::note Needs a 1.0 server
+Job queues are part of [SSDiskDB 1.0](/docs/ssdiskdb-1-0/).
+:::
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+jobs = db.queue("inference")
+
+jobs.add({"prompt": "Label 10,000 images"}, priority=9)
+jobs.add({"prompt": "Chat message of a user"}, priority=1)
+jobs.add({"prompt": "Check again in an hour"}, delay=3_600_000)
+jobs.add({"prompt": "Nightly evaluation"}, repeat={"cron": "0 2 * * *"})
+
+# A GPU worker: take one job, run the model, save the result
+while batch := jobs.reserve("gpu-1", visibility=120_000):
+    job = batch[0]
+    print("running:", job["data"]["prompt"])
+    jobs.ack(job["id"], {"text": "..."})
+
+counts = jobs.counts()
+print("completed:", counts["completed"], "| later:", counts["delayed"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const jobs = db.queue("inference");
+
+await jobs.add({ prompt: "Label 10,000 images" }, { priority: 9 });
+await jobs.add({ prompt: "Chat message of a user" }, { priority: 1 });
+await jobs.add({ prompt: "Check again in an hour" }, { delay: 3_600_000 });
+await jobs.add({ prompt: "Nightly evaluation" }, { repeat: { cron: "0 2 * * *" } });
+
+// A GPU worker: take one job, run the model, save the result
+for (let batch; (batch = await jobs.reserve("gpu-1", { visibility: 120_000 })).length;) {
+  const [job] = batch;
+  console.log("running:", job.data.prompt);
+  await jobs.ack(job.id, { text: "..." });
+}
+
+const counts = await jobs.counts();
+console.log("completed:", counts.completed, "| later:", counts.delayed);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+running: Chat message of a user
+running: Label 10,000 images
+completed: 2 | later: 1
+```
+
+## Expiry and persistence {#ttl}
+
+Jobs wait on disk until a worker takes them. The nightly schedule is not counted as a waiting job until it is due. `visibility` is how long a worker may be silent before its job goes to another one: set it above your slowest request, or call `extend` while the model runs.
+
+## Benefits and limits {#limits}
+
+- **Good:** the queue can be much longer than RAM would allow, and survives restarts.
+- **Limit:** it knows nothing about GPUs. It does not measure free memory or build batches; `reserve` with a `count` gives several jobs, and your worker batches them.
+- **Limit:** many jobs with priority 1 can keep priority 9 waiting forever. Give batch work its own worker or hours.
+
+## In production {#production}
+
+- Refuse new jobs when `counts()` shows a long queue. A quick "busy" is better than an answer after ten minutes.
+- For answers that appear word by word, let the worker send the parts through [Pub/Sub](/docs/ai/agents/multi-agent/#pubsub).
+- Limit the starts for a provider with `rate_limit(max, per)` in Python or `rateLimit({ max, per })` in JavaScript.

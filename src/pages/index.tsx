@@ -45,11 +45,12 @@ await client.get("user:1");   // "Asha"`,
   },
 ];
 
-const reasons = [
+const reasons: { title: string; text: string; to?: string }[] = [
   { title: "More data than RAM", text: "Your data lives on SSD or NVMe. RAM only holds the keys you read most, within a limit you can set." },
   { title: "Still there after a restart", text: "Data is written to disk as you go. There are no snapshots to set up before it is safe." },
   { title: "Works with Redis clients", text: "Keep the Redis library you use today and change the address. Most commands work." },
   { title: "More than keys and values", text: "Hashes, lists, sets, sorted sets, JSON, streams, job queues, locks, rate limits and Pub/Sub." },
+  { title: "Memory for AI applications", text: "Conversations, cached model answers and agent checkpoints that survive a restart.", to: "/docs/ai/overview/" },
   { title: "Easy to run", text: "One server program, a dashboard in your browser, and a command line that also manages remote servers." },
   { title: "Open source", text: "Apache-2.0, developed in public, and hosted wherever you like." },
 ];
@@ -96,7 +97,7 @@ export default function Home(): ReactNode {
           <div className={styles.grid}>
             {reasons.map((reason) => (
               <article key={reason.title} className={styles.card}>
-                <Heading as="h3">{reason.title}</Heading>
+                <Heading as="h3">{reason.to ? <Link to={reason.to}>{reason.title}</Link> : reason.title}</Heading>
                 <p>{reason.text}</p>
               </article>
             ))}

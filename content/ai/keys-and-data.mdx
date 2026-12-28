@@ -1,0 +1,148 @@
+---
+title: "Key Names, Tenants and Data Rules for AI Data"
+description: "Design keys for AI data in SSDiskDB: tenant isolation, cache invalidation, model versions, concurrency, idempotency, retention and sensitive data."
+keywords: ["AI data retention","tenant isolation AI","AI cache invalidation","self-hosted AI memory"]
+slug: /ai/keys-and-data/
+sidebar_label: "Keys and data rules"
+sidebar_position: 0.5
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+These rules apply to every use case in this section.
+
+## Key names {#names}
+
+`ai:` + what it is + whose it is + which part. Read from left to right, it goes from general to special.
+
+| Key | Type | Page |
+| --- | --- | --- |
+| `ai:session:{sessionId}` | hash | [Sessions](/docs/ai/memory/short-term/) |
+| `ai:user:{userId}:memory` | hash | [Long-term memory](/docs/ai/memory/long-term/) |
+| `ai:user:{userId}:preferences` | hash | [Preferences](/docs/ai/memory/user-preferences/) |
+| `ai:chat:{chatId}:messages`, `:summary` | list, string | [Conversations](/docs/ai/memory/conversation-history/) |
+| `ai:cache:llm:{requestHash}` | string | [Responses](/docs/ai/caching/responses/) |
+| `ai:cache:embedding:{model}:{contentHash}` | string | [Embeddings](/docs/ai/caching/embeddings/) |
+| `ai:tool:{tool}:{argumentHash}` | string | [Tool results](/docs/ai/caching/tool-responses/) |
+| `ai:agent:{runId}:checkpoint` | string | [Checkpoints](/docs/ai/agents/checkpointing/) |
+| `ai:workflow:{workflowId}:status` | hash | [Agent state](/docs/ai/agents/state/) |
+| `ai:task:{taskId}:result` | string | [Task queues](/docs/ai/agents/task-queues/) |
+| `ai:rag:{documentId}:chunks` | hash | [RAG chunks](/docs/ai/rag/chunk-storage/) |
+| `ai:prompt:{promptId}:version` | string | [Prompts](/docs/ai/infrastructure/prompt-versioning/) |
+| `ai:usage:{userId}:{yyyy-mm}` | hash | [Token usage](/docs/ai/infrastructure/token-usage/) |
+
+Never put text from a user into a key as it is. Hash it, or use an ID: a user who may choose a part of the key may choose someone else's.
+
+## Tenant isolation {#tenants}
+
+| Way | Isolation | Use it for |
+| --- | --- | --- |
+| A **server ID** for each tenant | enforced by the server: each API key sees only its own keys | a few large customers, separate applications |
+| The tenant **in the key**: `ai:t:{tenantId}:chat:…` | only as good as your code | many small tenants |
+
+If the tenant is in the key, build keys in one function that takes the tenant from the signed-in session. Never take it from the request, a prompt or a tool argument.
+
+A shared cache is the usual leak. An answer that used tenant data needs the tenant in its key.
+
+## Cache invalidation {#invalidation}
+
+1. **Hash the content**: a changed input is a new key. Best for prompts and embeddings.
+2. **Put a version in the key** and increase it: everything old is out of use at once. Best for [search results](/docs/ai/rag/retrieval-caching/).
+3. **Delete the key** when you know exactly what changed.
+4. **Expiry** as the safety net for all of them. It is in milliseconds.
+
+## Model versions {#models}
+
+Put the exact model name in every cache key and beside every stored answer. If a provider moves a name such as "latest" to another model, your cache does not notice: use exact version names, or a short expiry.
+
+## Concurrency {#concurrency}
+
+| Situation | Use |
+| --- | --- |
+| Count something | `incr`, `hincrby` |
+| Change different facts of one thing | a hash, with one field for each fact |
+| Change only if nobody else did | [`cas` or `atomic`](/docs/features/transactions/) with a check |
+| One worker for each task | [queue](/docs/ai/agents/task-queues/) |
+| A long piece of work alone | [lock](/docs/ai/agents/locks/) |
+
+Reading a value, changing it in your program and writing it back loses updates when two workers do it.
+
+## Idempotency {#idempotency}
+
+Queues, retries and recovered agents can do a thing twice. Before an action with an effect, claim it with a key that can be set only once:
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def send_once(run_id, step, send):
+    key = f"ai:done:{run_id}:{step}"
+    if not db.set(key, "started", nx=True, ttl_ms=7 * 24 * 3600 * 1000):
+        return f"skipped, it is {db.get(key)}"
+    send()
+    db.set(key, "finished", keep_ttl=True)
+    return "sent"
+
+print(send_once("r1", 3, lambda: None))
+print(send_once("r1", 3, lambda: None))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function sendOnce(runId, step, send) {
+  const key = `ai:done:${runId}:${step}`;
+  const ttl = 7 * 24 * 3600 * 1000;
+  if (!(await db.set(key, "started", { nx: true, ttl }))) return `skipped, it is ${await db.get(key)}`;
+  await send();
+  await db.set(key, "finished", { ttl });
+  return "sent";
+}
+
+console.log(await sendOnce("r1", 3, async () => {}));
+console.log(await sendOnce("r1", 3, async () => {}));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+sent
+skipped, it is finished
+```
+
+If a key stays at `started`, the worker died in the middle, and nobody knows whether the action happened. Let a person or a check decide. If the other service accepts an idempotency key itself, send it one.
+
+## Retention and deletion {#retention}
+
+- Give every key an expiry, unless you can say why it must stay.
+- A user's data is spread over several keys: memory, preferences, chats. Keep a list of the chat IDs (`ai:user:{userId}:chats`), so that you can delete all of them.
+- `scan` with a prefix finds string keys; to find keys of every type, use `scan_iter(match="ai:user:42:*")` in Python or `scanKeys` in JavaScript.
+- **Backups still contain deleted data.** Delete old backups on a schedule too.
+- Cached answers and the vector database may hold copies of the same text.
+
+## Sensitive data {#sensitive}
+
+- Prompts contain more than you expect: names, contracts, passwords that users paste. Remove secrets **before** you store text.
+- The network is encrypted only with [TLS](/docs/security/tls/). The files on disk are not encrypted by SSDiskDB: use disk encryption. [Backups](/docs/features/backup-restore/) can be encrypted.
+- Everyone who can sign in to the dashboard with enough rights can read conversations. Give out [accounts](/docs/security/authentication/) carefully.
+- Do not write prompts and answers to your logs as well.
+- Stored text that goes back into a prompt can carry instructions from an attacker. Mark it as data, and never let it decide about permissions.
+
+## Sizes {#sizes}
+
+- One request holds at most 16 MiB, and one `mget` or `mset` at most 1,000 keys.
+- Lists, sets, streams and JSON documents are one record each and are rewritten on every change. Keep them to hundreds or a few thousand items. Hashes and sorted sets store each entry on its own and can be much larger.

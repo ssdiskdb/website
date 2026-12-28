@@ -18,7 +18,7 @@ const structuredData = {
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Linux, macOS, Windows",
       license: "https://www.apache.org/licenses/LICENSE-2.0",
-      description: "An open-source, disk-first key-value database that works with Redis clients.",
+      description: "An open-source, disk-first key-value database that works with Redis clients. Applications use it for caches, sessions and queues, and for AI memory, LLM response caching and agent state.",
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       sameAs: [source, "https://ssdiskdb.js.org", "https://www.npmjs.com/package/@manojgowdain/ssdiskdb", "https://pypi.org/project/ssdiskdb/"],
     },
@@ -39,7 +39,7 @@ const config: Config = {
   onBrokenLinks: "throw",
   onBrokenAnchors: "throw",
   onDuplicateRoutes: "throw",
-  markdown: { format: "detect", hooks: { onBrokenMarkdownLinks: "throw" } },
+  markdown: { format: "detect", mermaid: true, hooks: { onBrokenMarkdownLinks: "throw" } },
   i18n: { defaultLocale: "en", locales: ["en"] },
 
   presets: [
@@ -81,6 +81,7 @@ const config: Config = {
   ],
 
   themes: [
+    "@docusaurus/theme-mermaid",
     [
       "@easyops-cn/docusaurus-search-local",
       {
@@ -109,6 +110,7 @@ const config: Config = {
     image: "images/og-image.png",
     colorMode: { respectPrefersColorScheme: true },
     docs: { sidebar: { hideable: true } },
+    mermaid: { options: { flowchart: { useMaxWidth: false }, sequence: { useMaxWidth: false }, state: { useMaxWidth: false } } },
     tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
     navbar: {
       title: "SSDiskDB",
@@ -133,6 +135,7 @@ const config: Config = {
             { to: "/docs/rest-api/", label: "Any language (HTTP)" },
           ],
         },
+        { to: "/docs/ai/overview/", label: "AI", position: "left", activeBaseRegex: "^/docs/ai/.+" },
         { to: "/ssdiskdb-vs-redis/", label: "vs Redis", position: "left" },
         { to: "/performance/", label: "Performance", position: "left" },
         { to: "/blog/", label: "Blog", position: "left" },
@@ -157,7 +160,8 @@ const config: Config = {
             { label: "Install", to: "/install/" },
             { label: "Languages", to: "/languages/" },
             { label: "Documentation", to: "/docs/" },
-            { label: "For AI agents", to: "/ai/" },
+            { label: "AI applications", to: "/docs/ai/overview/" },
+            { label: "For coding agents", to: "/ai/" },
             { label: "API reference", to: "/docs/api/" },
             { label: "JavaScript docs", href: "https://ssdiskdb.js.org/" },
             { label: "Blog", to: "/blog/" },

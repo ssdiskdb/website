@@ -1,0 +1,132 @@
+---
+title: "Prompt Storage and Version Management"
+description: "Version your prompts in SSDiskDB: publish a new version, roll back in one write, never overwrite an old one, and record which version gave an answer."
+keywords: ["prompt versioning","prompt management","prompt storage","AI infrastructure database"]
+slug: /ai/infrastructure/prompt-versioning/
+sidebar_label: "Prompt versioning"
+sidebar_position: 5
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+A small change to a prompt can break your product. Treat prompts like releases: numbered, unchangeable, and easy to roll back.
+
+## The problem {#problem}
+
+Prompts in code need a deploy to change. Prompts in a settings page get overwritten, and nobody knows what yesterday's version said.
+
+## The usual way {#usual}
+
+Files in git, which is good for review but slow for a rollback, or a hosted prompt tool.
+
+## With SSDiskDB {#how}
+
+Every version has its own key and is never changed. A separate pointer says which one is live.
+
+```mermaid
+flowchart TD
+    E[Editor] -->|publish| V1[(v1)]
+    E --> V2[(v2)]
+    E --> V3[(v3)]
+    P[Pointer: live] --> V2
+    A[Application] -->|1. read pointer| P
+    A -->|2. read version| V2
+    P -.->|roll back: one write| V1
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:prompt:{promptId}:latest` | counter | the newest number |
+| `ai:prompt:{promptId}:v:{n}` | string (JSON) | text, author; never changed |
+| `ai:prompt:{promptId}:version` | string | the live number |
+
+Operations: [`incr`](/docs/commands/incr/), [`set`](/docs/commands/set/) with `nx`, [`mget`](/docs/commands/mget/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def publish(prompt_id, text, author):
+    version = db.incr(f"ai:prompt:{prompt_id}:latest")
+    db.set(f"ai:prompt:{prompt_id}:v:{version}", {"text": text, "author": author}, nx=True)
+    return version
+
+def go_live(prompt_id, version):
+    if not db.exists(f"ai:prompt:{prompt_id}:v:{version}"):
+        raise ValueError("no such version")
+    db.set(f"ai:prompt:{prompt_id}:version", version)
+
+def live(prompt_id):
+    version = db.get(f"ai:prompt:{prompt_id}:version")
+    return version, db.get(f"ai:prompt:{prompt_id}:v:{version}")["text"]
+
+go_live("support", publish("support", "You help customers.", "asha"))
+go_live("support", publish("support", "You help customers. Be brief.", "ravi"))
+print("live:", *live("support"))
+go_live("support", 1)  # roll back
+print("live:", *live("support"))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function publish(promptId, text, author) {
+  const version = await db.incr(`ai:prompt:${promptId}:latest`);
+  await db.set(`ai:prompt:${promptId}:v:${version}`, { text, author }, { nx: true });
+  return version;
+}
+
+async function goLive(promptId, version) {
+  if (!(await db.exists(`ai:prompt:${promptId}:v:${version}`))) throw new Error("no such version");
+  await db.set(`ai:prompt:${promptId}:version`, version);
+}
+
+async function live(promptId) {
+  const version = await db.get(`ai:prompt:${promptId}:version`);
+  return [version, (await db.get(`ai:prompt:${promptId}:v:${version}`)).text];
+}
+
+await goLive("support", await publish("support", "You help customers.", "asha"));
+await goLive("support", await publish("support", "You help customers. Be brief.", "ravi"));
+console.log("live:", ...(await live("support")));
+await goLive("support", 1); // roll back
+console.log("live:", ...(await live("support")));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+live: 2 You help customers. Be brief.
+live: 1 You help customers.
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry. Versions are small, and you need the old ones to explain old answers.
+
+## Benefits and limits {#limits}
+
+- **Good:** publishing and rolling back are single writes that all services see at once.
+- **Limit:** no comparison, review or approval. Keep the texts in git too, and publish from there.
+
+## In production {#production}
+
+- Store the prompt version with every answer and every piece of [feedback](/docs/ai/infrastructure/human-feedback/).
+- To test a version, send 5% of the users to it: choose by a hash of the user ID, so that each user always sees the same one.
+- Limit who may write these keys. Whoever changes a system prompt changes your product.

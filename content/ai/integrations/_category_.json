@@ -1,0 +1,8 @@
+{
+  "label": "Framework integrations",
+  "position": 6,
+  "link": {
+    "type": "doc",
+    "id": "ai/integrations/index"
+  }
+}

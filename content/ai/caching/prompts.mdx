@@ -1,0 +1,130 @@
+---
+title: "Prompt Caching: Store Rendered Prompts and Context"
+description: "Cache the expensive parts of a prompt with SSDiskDB: rendered context, file summaries and tool lists. How it differs from a provider's prompt cache."
+keywords: ["prompt caching","LLM context cache","prompt cache vs KV cache","LLM cache database"]
+slug: /ai/caching/prompts/
+sidebar_label: "Prompt caching"
+sidebar_position: 2
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Building a prompt can be work: read twenty files, load a profile, format a tool list. If the inputs did not change, reuse the result.
+
+:::info This is not your provider's prompt cache
+Model providers offer "prompt caching" that reuses the model's internal **KV cache**, the tensors it computed for a prompt prefix. That lives in the memory of the inference server. SSDiskDB stores the prompt **text** in your application. The two work together: identical text, byte for byte, is what lets a provider's cache hit.
+:::
+
+## The problem {#problem}
+
+Long prompts are built again for each request, and small differences in the text, such as a timestamp or another order of keys, stop the provider's cache from hitting.
+
+## The usual way {#usual}
+
+Build the prompt each time, or keep it in a variable that every process builds for itself.
+
+## With SSDiskDB {#how}
+
+Store the finished block under a hash of its inputs. All workers then send exactly the same text.
+
+```mermaid
+flowchart TD
+    I[Files, profile, tools] --> V[Hash of their versions]
+    V --> G{Stored block?}
+    G -->|yes| P[Same text as last time]
+    G -->|no| B[Build it] --> W[(SSDiskDB)] --> P
+    P --> L[LLM provider: its own prompt cache can hit]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:cache:prompt:{inputHash}` | string | the finished block of text |
+
+Operations: [`get`](/docs/commands/get/), [`set`](/docs/commands/set/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+builds = 0
+
+def context_block(files):
+    global builds
+    versions = "\n".join(f"{name}:{hashlib.sha256(text.encode()).hexdigest()}" for name, text in sorted(files.items()))
+    key = "ai:cache:prompt:" + hashlib.sha256(versions.encode()).hexdigest()
+    block = db.get(key)
+    if block is None:
+        builds += 1
+        block = "\n".join(f"## {name}\n{text}" for name, text in sorted(files.items()))
+        db.set(key, block, ttl_ms=7 * 24 * 3600 * 1000)
+    return block
+
+first = context_block({"b.py": "print(2)", "a.py": "print(1)"})
+second = context_block({"a.py": "print(1)", "b.py": "print(2)"})
+print("same text" if first == second else "different text", "| built:", builds)
+context_block({"a.py": "print(3)", "b.py": "print(2)"})
+print("after a change, built:", builds)
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const sha = (text) => createHash("sha256").update(text).digest("hex");
+let builds = 0;
+
+async function contextBlock(files) {
+  const names = Object.keys(files).sort();
+  const key = "ai:cache:prompt:" + sha(names.map((name) => `${name}:${sha(files[name])}`).join("\n"));
+  let block = await db.get(key);
+  if (block === undefined) {
+    builds++;
+    block = names.map((name) => `## ${name}\n${files[name]}`).join("\n");
+    await db.set(key, block, { ttl: 7 * 24 * 3600 * 1000 });
+  }
+  return block;
+}
+
+const first = await contextBlock({ "b.py": "print(2)", "a.py": "print(1)" });
+const second = await contextBlock({ "a.py": "print(1)", "b.py": "print(2)" });
+console.log(first === second ? "same text" : "different text", "| built:", builds);
+await contextBlock({ "a.py": "print(3)", "b.py": "print(2)" });
+console.log("after a change, built:", builds);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+same text | built: 1
+after a change, built: 2
+```
+
+## Expiry and persistence {#ttl}
+
+The key changes when an input changes, so a stored block is never wrong, only unused. The expiry just cleans up. A week is a good start.
+
+## Benefits and limits {#limits}
+
+- **Good:** the work is done once for all workers, and the text is stable.
+- **Limit:** for short prompts, building the text is faster than a database call. Cache only blocks that take real work, such as file summaries made by a model.
+
+## In production {#production}
+
+- Put stable text first and changing text, such as the date and the question, last. Provider caches match from the start of the prompt.
+- Include the version of your template in the hash. [Prompt versioning](/docs/ai/infrastructure/prompt-versioning/) gives you one.
+- Prompt blocks contain your users' data. Give them the same expiry and access rules as the source.

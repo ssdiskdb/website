@@ -1,0 +1,160 @@
+---
+title: "Multi-Agent Shared Memory and Communication"
+description: "Let AI agents work together through SSDiskDB: a shared memory without lost updates, stored topics for handing over work, and Pub/Sub for live updates."
+keywords: ["multi-agent shared memory","multi-agent communication","agent Pub/Sub","AI agent database"]
+slug: /ai/agents/multi-agent/
+sidebar_label: "Multi-agent communication"
+sidebar_position: 3
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+A researcher finds facts, a writer uses them, a reviewer checks the text. They need a common memory and a way to tell each other what happened.
+
+## The problem {#problem}
+
+Agents run in different processes and at different speeds. A message sent while an agent restarts must not be lost, and two agents must not overwrite each other's notes.
+
+## The usual way {#usual}
+
+All agents in one process, passing Python objects. It is simple, but one crash ends everything, and you cannot scale one agent alone.
+
+## With SSDiskDB {#how}
+
+| You need | Use | Stored? |
+| --- | --- | --- |
+| A common notebook | hash, with one field for each fact | yes |
+| Messages that must arrive | [topic](/docs/features/streams/) with a group for each agent | yes, until you trim it |
+| Live updates that may be missed | [Pub/Sub](/docs/features/publish-subscribe/) | no |
+| Work that exactly one agent should take | [queue](/docs/ai/agents/task-queues/) | yes |
+
+```mermaid
+flowchart TD
+    R[Researcher] -->|publish 'fact found'| T[(Topic)]
+    T --> W[Writer group]
+    T --> V[Reviewer group]
+    R -->|hset| M[(Shared memory)]
+    W -->|hgetall| M
+    V -->|hgetall| M
+    W -.->|Pub/Sub: typing...| UI[Live view]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:team:{teamId}:memory` | hash | what the team knows |
+| `ai:team:{teamId}:events` | stream (topic) | messages between agents |
+
+:::note Needs a 1.0 server
+Topics with groups and remote Pub/Sub are part of [SSDiskDB 1.0](/docs/ssdiskdb-1-0/).
+:::
+
+## Example {#example}
+
+The writer starts late and still gets every message.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+memory = "ai:team:t1:memory"
+events = db.topic("ai:team:t1:events")
+events.group("writer").create("0-0")  # from the first message on
+
+# The researcher
+db.hset(memory, "capital", {"text": "Mysuru was a royal capital", "by": "researcher"})
+events.publish({"type": "fact", "name": "capital"})
+db.hset(memory, "festival", {"text": "Dasara is its great festival", "by": "researcher"})
+events.publish({"type": "fact", "name": "festival"})
+
+# The writer, later and usually in another process
+writer = events.group("writer")
+for event in writer.read("writer-1", count=10):
+    fact = db.hget(memory, event.fields["name"])
+    print(f"writer uses: {fact['text']}")
+    writer.ack(event.id)
+print("not finished:", writer.pending()["count"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const memory = "ai:team:t1:memory";
+const events = db.topic("ai:team:t1:events");
+await events.group("writer").create("0-0"); // from the first message on
+
+// The researcher
+await db.hset(memory, "capital", { text: "Mysuru was a royal capital", by: "researcher" });
+await events.publish({ type: "fact", name: "capital" });
+await db.hset(memory, "festival", { text: "Dasara is its great festival", by: "researcher" });
+await events.publish({ type: "fact", name: "festival" });
+
+// The writer, later and usually in another process
+const writer = events.group("writer");
+for (const event of await writer.read("writer-1", { count: 10 })) {
+  const fact = await db.hget(memory, event.fields.name);
+  console.log(`writer uses: ${fact.text}`);
+  await writer.ack(event.id);
+}
+console.log("not finished:", (await writer.pending()).count);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+writer uses: Mysuru was a royal capital
+writer uses: Dasara is its great festival
+not finished: 0
+```
+
+### Live messages with Pub/Sub {#pubsub}
+
+For a progress display it does not matter if a message is missed. The JavaScript client can listen. The Python and Go clients can publish but not listen; there, listen with a [Redis library](/docs/resp/).
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+const live = await db.subscribe("team.t1.*", (message, subject) => {
+  console.log(`${subject}: ${message}`);
+});
+await new Promise((resolve) => setTimeout(resolve, 200)); // the subscription is starting
+
+await db.publish("team.t1.writer", "writing paragraph 2");
+await new Promise((resolve) => setTimeout(resolve, 200));
+live.unsubscribe();
+await db.close();
+```
+
+```text output
+team.t1.writer: writing paragraph 2
+```
+
+## Expiry and persistence {#ttl}
+
+Set an expiry on the shared memory when the team's task ends. Trim the topic (`trim({ maxlen: 1000 })` in JavaScript), because it is one record that grows with every message.
+
+## Benefits and limits {#limits}
+
+- **Good:** agents can be written in different languages, restarted alone and added later.
+- **Limit:** a message can arrive twice, when an agent stops after its work and before `ack`. Make handling safe to repeat.
+- **Limit:** SSDiskDB carries messages. It does not decide which agent speaks next: that is the work of your code or agent framework.
+
+## In production {#production}
+
+- Write one field for each fact. If every agent rewrites one large JSON document, updates get lost.
+- To change a value that others may change too, use [`cas` or `atomic`](/docs/features/transactions/).
+- Record **which agent** wrote a fact and when. It makes wrong answers much easier to explain.
+- Take over messages of a crashed agent with `claimIdle` (JavaScript).

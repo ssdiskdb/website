@@ -1,0 +1,101 @@
+---
+title: "AI Application Architecture with SSDiskDB"
+description: "Where SSDiskDB fits in an AI application beside the LLM, vector database, PostgreSQL and object storage, with diagrams for RAG, agents and hybrid setups."
+keywords: ["AI infrastructure database","AI application architecture","vector database vs key-value","disk-backed AI database"]
+slug: /ai/architecture/
+sidebar_label: "Architecture"
+sidebar_position: 7
+---
+
+An AI application needs several kinds of storage. SSDiskDB is one of them, and it works best beside the others.
+
+## Who does what {#ecosystem}
+
+| Component | Responsibility | Example of what it holds |
+| --- | --- | --- |
+| LLM | Reasoning and text generation | nothing between calls |
+| Vector database | Semantic similarity search | vectors and chunk IDs |
+| **SSDiskDB** | **Persistent memory, caching and operational state** | **conversations, cached answers, checkpoints, queues** |
+| PostgreSQL | Relational and transactional data | accounts, invoices, permissions |
+| Object storage | Large files, datasets and model weights | PDFs, images, `.safetensors` |
+| Agent framework | AI workflow orchestration | your graph or crew, as code |
+
+**Do you need all of them?** No. For a small application, PostgreSQL alone can hold conversations and, with pgvector, vectors. Add SSDiskDB when you need expiry on many keys, a large cache, queues, locks or rate limits, and do not want to keep all of it in RAM.
+
+## A complete application {#application}
+
+```mermaid
+flowchart TD
+    U[Users] --> W[Web application]
+    W --> O[Agent or workflow]
+    O --> L[LLM provider or local model]
+    O --> V[(Vector database)]
+    O --> S[(SSDiskDB)]
+    W --> P[(PostgreSQL)]
+    Q[Background workers] --> S
+    Q --> L
+    Q --> F[(Object storage)]
+```
+
+The web application and the workers keep nothing important in memory. You can restart or add any of them at any time.
+
+## What happens on disk {#storage}
+
+```mermaid
+flowchart LR
+    R[Read] --> C{RAM cache}
+    C -->|hit| A[Answer]
+    C -->|miss| D[(LevelDB on SSD)] --> A
+    W[Write] --> D
+```
+
+Every write goes to disk. RAM only makes repeated reads faster, and `--memory` limits it. Read more about [storage and durability](/docs/architecture/storage-durability/).
+
+## RAG {#rag}
+
+```mermaid
+flowchart TD
+    Q[Question] --> RC{Search cached?}
+    RC -->|no| E[Embed] --> V[(Vector database)]
+    RC -->|yes| I[Chunk IDs]
+    V --> I
+    I --> T[(SSDiskDB: chunk texts)]
+    T --> L[LLM] --> A[Answer]
+```
+
+The vector database finds, SSDiskDB remembers. Tutorial: [RAG application](/docs/ai/examples/rag-application/).
+
+## Agents {#agents}
+
+```mermaid
+flowchart TD
+    T[(Task queue)] --> W1[Worker 1]
+    T --> W2[Worker 2]
+    W1 & W2 -->|after each step| C[(Checkpoints)]
+    W1 & W2 --> M[(Shared memory)]
+    W1 -.->|crash| T
+```
+
+The queue, the checkpoints and the shared memory are all in SSDiskDB. When worker 1 disappears, its job returns to the queue, and worker 2 continues from the checkpoint. Tutorial: [coding agent](/docs/ai/examples/coding-agent/).
+
+## Local and cloud together {#hybrid}
+
+```mermaid
+flowchart TD
+    subgraph Your network
+    A[Application] --> S[(SSDiskDB: memory and cache)]
+    A --> R{Which model?}
+    R -->|private or simple| L[Local model]
+    end
+    R -->|difficult| C[Hosted LLM]
+    S -.->|encrypted backup| B[(S3-compatible storage)]
+```
+
+The memory stays in your network, whichever model answers. Send the hosted model only the parts of the memory that this question needs. SSDiskDB does not synchronise two servers; a [backup](/docs/guides/backup-to-s3/) is a copy, not a second live server.
+
+## How many servers {#deployment}
+
+- **One application:** run SSDiskDB on the same machine or in the same private network.
+- **Several applications:** one SSDiskDB server, with one server ID for each. They cannot see each other's keys.
+- **Serverless functions:** they work as clients of a server that they can reach, with [TLS](/docs/security/tls/).
+- **When it is down:** a cache can be skipped, but memory and queues wait. SSDiskDB has no failover, so [monitor it](/docs/monitoring/) and make [backups](/docs/features/backup-restore/).

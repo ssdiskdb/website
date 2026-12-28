@@ -1,0 +1,184 @@
+---
+title: "Build a ChatGPT-like Application with Memory"
+description: "Tutorial: a ChatGPT-like application with conversation history, user preferences, long-term memory, limits and a response cache, all in SSDiskDB."
+keywords: ["build a ChatGPT clone","AI conversation storage","persistent AI memory","chatbot tutorial Python"]
+slug: /ai/examples/chat-application/
+sidebar_label: "ChatGPT-like application"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+This tutorial puts the building blocks together: one function that answers a message, and remembers.
+
+```mermaid
+flowchart TD
+    M[Message] --> L{Within the limit?}
+    L -->|no| X[Try again later]
+    L -->|yes| P[Build the prompt]
+    P -->|preferences, memories, last messages| S[(SSDiskDB)]
+    P --> C{Same prompt cached?}
+    C -->|yes| A[Answer]
+    C -->|no| LLM[LLM] --> A
+    A -->|save messages, count tokens| S
+```
+
+## What is stored {#data}
+
+| Key | Holds | Expiry |
+| --- | --- | --- |
+| `ai:user:{user}:preferences` | [settings](/docs/ai/memory/user-preferences/) | none |
+| `ai:user:{user}:memory` | [facts](/docs/ai/memory/long-term/) | none |
+| `ai:chat:{chat}:messages` | [the conversation](/docs/ai/memory/conversation-history/) | 90 days after the last message |
+| `ai:cache:llm:{hash}` | [answers](/docs/ai/caching/responses/) | a day |
+| `ai:usage:{user}:{month}` | [tokens](/docs/ai/infrastructure/token-usage/) | none |
+
+## The program {#program}
+
+`call_model` stands in for a real model: it answers from its prompt, so you can see what it was told. Replace it with your provider's client. The rate limit needs a [1.0 server](/docs/ssdiskdb-1-0/).
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import hashlib
+import json
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+DAY = 24 * 3600 * 1000
+model_calls = 0
+
+def call_model(messages):  # replace with your provider's client
+    global model_calls
+    model_calls += 1
+    system, question = messages[0]["content"], messages[-1]["content"]
+    if "eat" in question and "vegetarian" in system:
+        return {"text": "Try bisi bele bath, it is vegetarian.", "tokens": 60}
+    return {"text": f"You said: {question}", "tokens": 20}
+
+def build_prompt(user, chat):
+    settings = {"language": "English", **db.hgetall(f"ai:user:{user}:preferences")}
+    facts = db.hgetall(f"ai:user:{user}:memory")
+    system = f"Answer in {settings['language']}. Known about the user: {'; '.join(facts.values()) or 'nothing'}."
+    return [{"role": "system", "content": system}, *db.lrange(f"ai:chat:{chat}:messages", -10, -1)]
+
+def complete(messages):
+    key = "ai:cache:llm:" + hashlib.sha256(json.dumps(["my-model-v1", messages]).encode()).hexdigest()
+    answer = db.get(key)
+    if answer is None:
+        answer = call_model(messages)
+        db.set(key, answer, ttl_ms=DAY)
+    return answer
+
+def reply(user, chat, text):
+    limit = db.rate_limit(f"ai:limit:{user}:requests", limit=20, period_ms=60_000)
+    if not limit.allowed:
+        return f"Please wait {limit.retry_after // 1000 + 1} seconds."
+    answer = complete(build_prompt(user, chat) + [{"role": "user", "content": text}])
+    key = f"ai:chat:{chat}:messages"
+    db.rpush(key, {"role": "user", "content": text}, {"role": "assistant", "content": answer["text"]})
+    db.expire(key, 90 * DAY)
+    db.hincrby(f"ai:usage:{user}:2027-01", "total", answer["tokens"])
+    return answer["text"]
+
+db.hset("ai:user:asha:memory", "food", "is vegetarian")  # learned in an earlier chat
+print(reply("asha", "c1", "Hello"))
+print(reply("asha", "c1", "What should I eat?"))
+print(reply("asha", "c2", "Hello"))  # a new chat with the same prompt: cached
+print("messages in c1:", db.llen("ai:chat:c1:messages"))
+print("model calls:", model_calls, "| tokens:", db.hget("ai:usage:asha:2027-01", "total"))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { createHash } from "node:crypto";
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const DAY = 24 * 3600 * 1000;
+let modelCalls = 0;
+
+async function callModel(messages) { // replace with your provider's client
+  modelCalls++;
+  const system = messages[0].content, question = messages.at(-1).content;
+  if (question.includes("eat") && system.includes("vegetarian")) {
+    return { text: "Try bisi bele bath, it is vegetarian.", tokens: 60 };
+  }
+  return { text: `You said: ${question}`, tokens: 20 };
+}
+
+async function buildPrompt(user, chat) {
+  const [settings, facts, last] = await Promise.all([
+    db.hgetall(`ai:user:${user}:preferences`),
+    db.hgetall(`ai:user:${user}:memory`),
+    db.lrange(`ai:chat:${chat}:messages`, -10, -1)
+  ]);
+  const known = Object.values(facts).join("; ") || "nothing";
+  const system = `Answer in ${settings.language ?? "English"}. Known about the user: ${known}.`;
+  return [{ role: "system", content: system }, ...last];
+}
+
+async function complete(messages) {
+  const text = JSON.stringify(["my-model-v1", messages.map(({ role, content }) => [role, content])]);
+  const key = `ai:cache:llm:${createHash("sha256").update(text).digest("hex")}`;
+  let answer = await db.get(key);
+  if (answer === undefined) {
+    answer = await callModel(messages);
+    await db.set(key, answer, { ttl: DAY });
+  }
+  return answer;
+}
+
+async function reply(user, chat, text) {
+  const limit = await db.rateLimit(`ai:limit:${user}:requests`, { limit: 20, period: 60_000 });
+  if (!limit.allowed) return `Please wait ${Math.ceil(limit.retryAfter / 1000)} seconds.`;
+  const question = { role: "user", content: text };
+  const answer = await complete([...(await buildPrompt(user, chat)), question]);
+  const key = `ai:chat:${chat}:messages`;
+  await db.rpush(key, [question, { role: "assistant", content: answer.text }]);
+  await db.expire(key, 90 * DAY);
+  await db.hincrby(`ai:usage:${user}:2027-01`, "total", answer.tokens);
+  return answer.text;
+}
+
+await db.hset("ai:user:asha:memory", "food", "is vegetarian"); // learned in an earlier chat
+console.log(await reply("asha", "c1", "Hello"));
+console.log(await reply("asha", "c1", "What should I eat?"));
+console.log(await reply("asha", "c2", "Hello")); // a new chat with the same prompt: cached
+console.log("messages in c1:", await db.llen("ai:chat:c1:messages"));
+console.log("model calls:", modelCalls, "| tokens:", await db.hget("ai:usage:asha:2027-01", "total"));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+You said: Hello
+Try bisi bele bath, it is vegetarian.
+You said: Hello
+messages in c1: 4
+model calls: 2 | tokens: 100
+```
+
+## How it works {#how}
+
+1. **Limit first.** The cheapest request is the one you refuse.
+2. **The prompt is built from stored parts**: settings, facts and the last ten messages. Any copy of your application can answer any message.
+3. **The whole prompt is the cache key.** Another user with other facts gets another key, so answers are never mixed.
+4. **Messages are saved after the answer**, both in one `rpush`. A failed model call leaves no half conversation.
+
+The tokens of a cached answer are counted here too. Leave them out if you count what **you** pay.
+
+## Next steps {#next}
+
+- Let a [background job](/docs/ai/agents/task-queues/) read finished chats and [save new facts](/docs/ai/memory/long-term/).
+- Add your documents: [build a RAG application](/docs/ai/examples/rag-application/).
+- With the Vercel AI SDK, start from its [chat persistence](/docs/ai/integrations/vercel-ai-sdk/).
+- Check on every request that the chat belongs to the signed-in user.

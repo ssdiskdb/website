@@ -1,0 +1,136 @@
+---
+title: "Human Feedback and Corrected AI Responses"
+description: "Collect human feedback on AI answers with SSDiskDB: store ratings and corrections with the prompt version, count them, and export them for evaluation."
+keywords: ["human feedback storage","RLHF data collection","corrected AI responses","AI infrastructure database"]
+slug: /ai/infrastructure/human-feedback/
+sidebar_label: "Human feedback"
+sidebar_position: 6
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+When a user presses "thumbs down" or fixes an answer, they give you your most valuable test data.
+
+## The problem {#problem}
+
+Feedback only helps if you know what the user saw: the question, the answer, the model and the prompt version. These are often gone when someone looks.
+
+## The usual way {#usual}
+
+An analytics event with a rating and no text, or a table that nobody exports.
+
+## With SSDiskDB {#how}
+
+Save the answer when you send it, and add the feedback to the same hash. A counter for each prompt version shows problems early.
+
+```mermaid
+flowchart TD
+    A[Answer sent] -->|question, answer, version| S[(SSDiskDB)]
+    U[User: wrong, it is ...] -->|rating, correction| S
+    S --> C[Counts for each prompt version]
+    S -->|export corrections| E[Evaluation set]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:answer:{answerId}` | hash | question, answer, versions, rating, correction |
+| `ai:feedback:{promptId}:{version}` | hash | counts of good and bad |
+| `ai:feedback:corrections` | sorted set | answer IDs by time |
+
+Operations: [`hmset`](/docs/commands/hmset/), [`hincrby`](/docs/commands/hincrby/), [`zset`](/docs/commands/zset/), [`zrangebyscore`](/docs/commands/zrangebyscore/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import time
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+
+def feedback(answer_id, rating, correction=None):
+    key = f"ai:answer:{answer_id}"
+    changed = db.atomic([{"type": "hset", "key": key, "field": "rating", "value": rating}],
+                        checks=[{"key": key, "field": "question", "exists": True},
+                                {"key": key, "field": "rating", "exists": False}])
+    if not changed.ok:
+        return False  # unknown answer, or already rated
+    db.hincrby(f"ai:feedback:support:{db.hget(key, 'prompt_version')}", rating)
+    if correction:
+        db.hset(key, "correction", correction)
+        db.zset("ai:feedback:corrections", answer_id, int(time.time() * 1000))
+    return True
+
+db.hmset("ai:answer:a1", {"question": "Capital of Karnataka?", "answer": "Mysuru", "prompt_version": 2})
+print("saved" if feedback("a1", "bad", "Bengaluru") else "ignored")
+print("saved" if feedback("a1", "bad", "Bengaluru") else "ignored")
+
+for answer_id in db.zrangebyscore("ai:feedback:corrections", 0, "+inf"):
+    answer = db.hgetall(f"ai:answer:{answer_id}")
+    print(answer["question"], answer["answer"], "->", answer["correction"])
+print("bad answers of version 2:", db.hget("ai:feedback:support:2", "bad"))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+
+async function feedback(answerId, rating, correction) {
+  const key = `ai:answer:${answerId}`;
+  const { ok } = await db.atomic({
+    checks: [{ key, field: "question", exists: true }, { key, field: "rating", exists: false }],
+    operations: [{ type: "hset", key, field: "rating", value: rating }]
+  });
+  if (!ok) return false; // unknown answer, or already rated
+  await db.hincrby(`ai:feedback:support:${await db.hget(key, "prompt_version")}`, rating, 1);
+  if (correction) {
+    await db.hset(key, "correction", correction);
+    await db.zset("ai:feedback:corrections", answerId, Date.now());
+  }
+  return true;
+}
+
+await db.hmset("ai:answer:a1", { question: "Capital of Karnataka?", answer: "Mysuru", prompt_version: 2 });
+console.log((await feedback("a1", "bad", "Bengaluru")) ? "saved" : "ignored");
+console.log((await feedback("a1", "bad", "Bengaluru")) ? "saved" : "ignored");
+
+for (const id of await db.zrangebyscore("ai:feedback:corrections", 0, "+inf")) {
+  const { question, answer, correction } = await db.hgetall(`ai:answer:${id}`);
+  console.log(question, answer, "->", correction);
+}
+console.log("bad answers of version 2:", await db.hget("ai:feedback:support:2", "bad"));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+saved
+ignored
+Capital of Karnataka? Mysuru -> Bengaluru
+bad answers of version 2: 1
+```
+
+## Expiry and persistence {#ttl}
+
+Give every answer an expiry of some weeks when you save it, and [`persist`](/docs/commands/persist/) the ones with a correction. You then keep the useful few and not every conversation.
+
+## Benefits and limits {#limits}
+
+- **Good:** one key holds everything needed to repeat the case.
+- **Limit:** no analysis. Export to your data tools for questions such as "which topics fail most".
+
+## In production {#production}
+
+- Ask before you use conversations for training, and remove personal data on export.
+- Do not feed corrections back into prompts by themselves: users can be wrong, or mean harm. Let a person review them.

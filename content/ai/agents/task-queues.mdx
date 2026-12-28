@@ -1,0 +1,132 @@
+---
+title: "Background Task Queues for AI Agents"
+description: "Run slow AI work in the background with SSDiskDB job queues: jobs on disk, retries with growing waits, progress, results and no duplicate tasks."
+keywords: ["AI task queue","background AI jobs","agent task queue","LLM job queue Python"]
+slug: /ai/agents/task-queues/
+sidebar_label: "Agent task queues"
+sidebar_position: 4
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Summarizing a 300-page file takes minutes. Answer the user at once, and do the work in the background.
+
+## The problem {#problem}
+
+Model calls are slow and sometimes fail with "too many requests". In a web request, that means timeouts and lost work.
+
+## The usual way {#usual}
+
+A queue in a separate broker, or a background thread that forgets its work on every deploy.
+
+## With SSDiskDB {#how}
+
+[Job queues](/docs/features/job-queues/) are part of the server. Jobs are on disk, a failed job is tried again, and a job of a crashed worker goes to another one.
+
+```mermaid
+flowchart TD
+    A[Web application] -->|add| Q[(Queue on disk)]
+    Q -->|one job each| W1[Worker 1]
+    Q --> W2[Worker 2]
+    W1 --> L[LLM]
+    W2 --> L
+    W1 -->|result| Q
+    W2 -->|failed: try again later| Q
+    A -->|get job: state, progress, result| Q
+```
+
+| Name | Holds |
+| --- | --- |
+| queue `ai-summaries` | the jobs, with state, attempts, progress and result |
+| `ai:task:{taskId}:result` | results that must outlive the job |
+
+:::note Needs a 1.0 server
+Job queues are part of [SSDiskDB 1.0](/docs/ssdiskdb-1-0/).
+:::
+
+## Example {#example}
+
+The first attempt fails, as if the model were overloaded.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import time
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+tasks = db.queue("ai-summaries")
+
+options = {"attempts": 5, "backoff": {"type": "exponential", "delay": 100}}
+first = tasks.add({"document": "report.pdf"}, job_id="report.pdf-v1", **options)
+again = tasks.add({"document": "report.pdf"}, job_id="report.pdf-v1", **options)
+print("same job:", "yes" if first == again else "no")
+
+def summarize(job):
+    if job["attemptsMade"] < 2:
+        raise RuntimeError("model is overloaded")
+    return {"summary": f"{job['data']['document']} in three sentences"}
+
+worker = tasks.process(summarize, concurrency=4)
+while tasks.counts()["completed"] < 1:
+    time.sleep(0.05)
+worker.stop()
+
+job = tasks.get(first)
+print(job["state"], "after", job["attemptsMade"], "attempts:", job["result"]["summary"])
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const tasks = db.queue("ai-summaries");
+
+const options = { jobId: "report.pdf-v1", attempts: 5, backoff: { type: "exponential", delay: 100 } };
+const first = await tasks.add({ document: "report.pdf" }, options);
+const again = await tasks.add({ document: "report.pdf" }, options);
+console.log("same job:", first === again ? "yes" : "no");
+
+const worker = tasks.process(async (job) => {
+  if (job.attemptsMade < 2) throw new Error("model is overloaded");
+  return { summary: `${job.data.document} in three sentences` };
+}, { concurrency: 4 });
+while ((await tasks.counts()).completed < 1) await new Promise((resolve) => setTimeout(resolve, 50));
+await worker.stop();
+
+const job = await tasks.get(first);
+console.log(job.state, "after", job.attemptsMade, "attempts:", job.result.summary);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+same job: yes
+completed after 2 attempts: report.pdf in three sentences
+```
+
+## Expiry and persistence {#ttl}
+
+Waiting jobs stay until they are done. For finished ones, choose how many to keep, with `keep` in JavaScript. If you need results for months, write them to their own key.
+
+## Benefits and limits {#limits}
+
+- **Good:** delays, priorities, schedules, retries and rate limits need no extra program.
+- **Limit:** a job runs **at least** once, and sometimes twice. Make the work safe to repeat.
+- **Limit:** one server. If it is down, no jobs are given out, and they continue when it is back.
+
+## In production {#production}
+
+- A worker holds a job for 30 seconds by default. For slow models, raise `visibility` or call `extend`, or another worker starts the same job.
+- Put IDs in the job, not whole documents.
+- Look at the `dead` jobs, which used up their attempts, and add them back with `retry`.
+- To choose what runs first on a scarce model, see [inference queues](/docs/ai/infrastructure/inference-queues/).

@@ -1,0 +1,169 @@
+---
+title: "AI Caching in Go, Rust, HTTP and Redis Clients"
+description: "Use SSDiskDB for AI workloads from any language: the same LLM response cache in Go, Rust, curl, redis-py and node-redis, with the same keys."
+keywords: ["LLM cache Go","LLM cache Rust","Redis alternative for AI","AI cache REST API"]
+slug: /ai/languages/
+sidebar_label: "Other languages"
+sidebar_position: 0.7
+---
+
+The pages of this section use Python and TypeScript. Everything works from other languages as well. Here is the same small [response cache](/docs/ai/caching/responses/) in each.
+
+| Language | Client | Status |
+| --- | --- | --- |
+| Python | `pip install ssdiskdb` | published |
+| JavaScript, TypeScript | `npm install @manojgowdain/ssdiskdb` | published |
+| Go | `go get github.com/manojgowdain/ssdiskdb-go` | published |
+| Rust, Java | in the repository | not published yet |
+| Any | HTTP on port 8971 | part of the server |
+| Any | a Redis library | [most commands](/docs/resp/) |
+
+## Go {#go}
+
+```go runnable
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	ssdiskdb "github.com/manojgowdain/ssdiskdb-go"
+)
+
+type Answer struct {
+	Text   string `json:"text"`
+	Tokens int    `json:"tokens"`
+}
+
+func cached(ctx context.Context, db *ssdiskdb.Client, model, prompt string, ask func() (Answer, error)) (Answer, error) {
+	key := fmt.Sprintf("ai:cache:llm:%x", sha256.Sum256([]byte(model+"\n"+prompt)))
+	hit, err := ssdiskdb.GetAs[Answer](ctx, db, key)
+	if err == nil || !errors.Is(err, ssdiskdb.ErrNotFound) {
+		return hit, err
+	}
+	answer, err := ask()
+	if err != nil {
+		return answer, err
+	}
+	_, err = db.Set(ctx, key, answer, ssdiskdb.TTL(24*time.Hour))
+	return answer, err
+}
+
+func main() {
+	ctx := context.Background()
+	db, err := ssdiskdb.Connect(ctx, "ssdiskdb://<api-key>@localhost:8972/my-app")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	calls := 0
+	ask := func() (Answer, error) { // your model call
+		calls++
+		return Answer{Text: "A tree for disks.", Tokens: 12}, nil
+	}
+	for range 2 {
+		answer, err := cached(ctx, db, "my-model-v1", "What is a B-tree?", ask)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(answer.Text)
+	}
+	fmt.Println("model calls:", calls)
+}
+```
+
+```text output
+A tree for disks.
+A tree for disks.
+model calls: 1
+```
+
+## Rust {#rust}
+
+The [Rust client](/docs/sdks/rust/) is not on crates.io yet. From a checkout of the repository:
+
+```rust
+use serde::{Deserialize, Serialize};
+use ssdiskdb::{Client, SetOptions, Value};
+use std::time::Duration;
+
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    text: String,
+}
+
+/// `request_hash` is the SHA-256 of the model, the prompt and the settings.
+async fn cached(db: &Client, request_hash: &str) -> ssdiskdb::Result<Answer> {
+    let key = format!("ai:cache:llm:{request_hash}");
+    if let Some(answer) = db.get_as::<Answer>(&key).await? {
+        return Ok(answer);
+    }
+    let answer = Answer { text: "A tree for disks.".into() }; // your model call
+    let options = SetOptions::new().ttl(Duration::from_secs(24 * 3600));
+    db.set_with(&key, Value::json(&answer)?, options).await?;
+    Ok(answer)
+}
+
+#[tokio::main]
+async fn main() -> ssdiskdb::Result<()> {
+    let url = std::env::var("SSDISKDB_URL").expect("SSDISKDB_URL is not set");
+    let db = Client::connect(&url).await?;
+    println!("{}", cached(&db, "3f2a").await?.text);
+    Ok(())
+}
+```
+
+## HTTP {#http}
+
+```bash
+export API_KEY=<the key of my-app>
+
+# Store an answer for a day
+curl -u "my-app:$API_KEY" http://localhost:8971/v1/set \
+  -d '["ai:cache:llm:3f2a", {"text": "A tree for disks."}, {"ttl": 86400000}]'
+
+# Read it
+curl -u "my-app:$API_KEY" http://localhost:8971/v1/get -d '["ai:cache:llm:3f2a"]'
+
+# Add a message to a conversation, and read the last ten
+curl -u "my-app:$API_KEY" http://localhost:8971/v1/rpush \
+  -d '["ai:chat:c1:messages", [{"role": "user", "content": "Hello"}]]'
+curl -u "my-app:$API_KEY" http://localhost:8971/v1/lrange -d '["ai:chat:c1:messages", -10, -1]'
+```
+
+Answers look like `{"result": …}`. See the [HTTP API](/docs/rest-api/).
+
+## Redis libraries {#redis}
+
+Code that already caches answers in Redis needs only another address. These libraries see the same keys as the clients above.
+
+```python framework
+import json
+import os
+import redis
+
+r = redis.Redis.from_url(os.environ["REDIS_URL"])  # redis://my-app:<api-key>@localhost:6379
+r.set("ai:cache:llm:3f2a", json.dumps({"text": "A tree for disks."}), ex=86_400)
+print(json.loads(r.get("ai:cache:llm:3f2a"))["text"])
+```
+
+```js framework
+import { createClient } from "redis";
+
+const client = createClient({ url: process.env.REDIS_URL }); // redis://my-app:<api-key>@localhost:6379
+await client.connect();
+await client.set("ai:cache:llm:3f2a", JSON.stringify({ text: "A tree for disks." }), { EX: 86_400 });
+console.log(JSON.parse(await client.get("ai:cache:llm:3f2a")).text);
+await client.close();
+```
+
+```text output
+A tree for disks.
+```
+
+In Redis commands, `EX` is in **seconds**. In the SSDiskDB clients, times are in **milliseconds**.

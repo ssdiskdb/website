@@ -1,0 +1,117 @@
+---
+title: "Embedding Storage Beside a Vector Database"
+description: "Keep a durable copy of your embeddings in SSDiskDB: rebuild or change the vector database without paying for new embeddings. No similarity search."
+keywords: ["embedding storage","store embeddings on disk","disk-backed AI database","vector database rebuild"]
+slug: /ai/rag/embedding-storage/
+sidebar_label: "Embedding storage"
+sidebar_position: 3
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+:::warning SSDiskDB does not search vectors
+It stores vectors and gives them back by key. It has no vector index and no similarity search. For "find the nearest", use a vector database such as pgvector, Qdrant, Milvus or Chroma. A vector index is an idea on the [roadmap](/docs/ai/roadmap/).
+:::
+
+## The problem {#problem}
+
+A vector database is an index. You will want to rebuild it: with other settings, in another product, or after a mistake. Without a copy of the vectors, you pay the embedding model for everything again.
+
+## The usual way {#usual}
+
+Export files from the vector database, if it can, or embed everything again.
+
+## With SSDiskDB {#how}
+
+Write each vector here first, then into the index. To rebuild, read them back in order.
+
+```mermaid
+flowchart LR
+    C[Chunks] --> E[Embedding model]
+    E --> S[(SSDiskDB: all vectors)]
+    S --> V[(Vector database: index)]
+    S -.->|rebuild| N[(New vector database)]
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:vector:{model}:{documentId}:{chunk}` | string (bytes) | the vector as 32-bit floats |
+
+Operations: [`mset`](/docs/commands/mset/), [`scan`](/docs/commands/scan/) with a prefix.
+
+The difference to the [embedding cache](/docs/ai/caching/embeddings/): the cache is found by the **text** and may expire, this copy is found by the **chunk** and stays.
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+from array import array
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+PREFIX = "ai:vector:my-embedding-v1:"
+
+vectors = {f"doc1:{i:05}": [i / 10, 0.5, 0.25] for i in range(1200)}
+names = list(vectors)
+for start in range(0, len(names), 1000):  # one call writes at most 1,000 keys
+    db.mset({PREFIX + name: array("f", vectors[name]).tobytes() for name in names[start:start + 1000]})
+
+count = 0
+for key, value in db.scan_values_iter(prefix=PREFIX, limit=500):  # page by page
+    vector = array("f", value)
+    count += 1  # here: add key and vector to the new index
+print("vectors read back:", count, "| last:", key.removeprefix(PREFIX))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const PREFIX = "ai:vector:my-embedding-v1:";
+
+const entries = Array.from({ length: 1200 }, (_, i) => [
+  `${PREFIX}doc1:${String(i).padStart(5, "0")}`, Buffer.from(new Float32Array([i / 10, 0.5, 0.25]).buffer)
+]);
+for (let start = 0; start < entries.length; start += 1000) { // one call writes at most 1,000 keys
+  await db.mset(entries.slice(start, start + 1000));
+}
+
+let count = 0, last = "";
+for await (const { key, value } of db.streamScan({ prefix: PREFIX, limit: 500 })) { // page by page
+  const vector = new Float32Array(new Uint8Array(value).buffer);
+  count++; // here: add key and vector to the new index
+  last = key;
+}
+console.log("vectors read back:", count, "| last:", last.slice(PREFIX.length));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+vectors read back: 1200 | last: doc1:01199
+```
+
+## Expiry and persistence {#ttl}
+
+No expiry. Delete a document's vectors together with its [chunks](/docs/ai/rag/chunk-storage/). [Back up](/docs/features/backup-restore/) this data if new embeddings would be expensive.
+
+## Benefits and limits {#limits}
+
+- **Good:** vectors on disk need no RAM, and a prefix scan reads them in key order.
+- **Limit:** a vector of 1,536 numbers takes 6 KiB. A million of them take about 6 GB before compression.
+- **Limit:** comparing a question with every stored vector in your own code works for some thousand vectors, not for millions.
+
+## In production {#production}
+
+- Put the model and its version in the key, so that you can fill a new model's vectors while the old ones are in use.
+- Zero-pad chunk numbers: keys are sorted as text.

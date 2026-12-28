@@ -1,0 +1,8 @@
+{
+  "label": "AI applications",
+  "position": 1.5,
+  "link": {
+    "type": "doc",
+    "id": "ai/index"
+  }
+}

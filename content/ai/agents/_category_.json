@@ -1,0 +1,10 @@
+{
+  "label": "AI agents",
+  "position": 3,
+  "link": {
+    "type": "generated-index",
+    "title": "AI Agents",
+    "description": "Run agents that recover and work together: state, checkpoints, messages, background tasks and distributed locks.",
+    "slug": "/ai/agents/"
+  }
+}

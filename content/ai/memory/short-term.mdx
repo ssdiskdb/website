@@ -1,0 +1,126 @@
+---
+title: "Short-Term AI Memory and Session Management"
+description: "Give an AI chat or agent a short-term memory that survives restarts: keep session state in SSDiskDB, renew its expiry on every turn and end it cleanly."
+keywords: ["short-term AI memory","AI session management","AI memory database","LLM session store"]
+slug: /ai/memory/short-term/
+sidebar_label: "Short-term memory"
+sidebar_position: 1
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Short-term memory is what an assistant needs **during one session**: who is talking, the goal, the last few facts. It should disappear by itself when the session is over.
+
+## The problem {#problem}
+
+A model remembers nothing between two calls. Your application must send the context again each time, so it has to keep that context somewhere between requests.
+
+## The usual way {#usual}
+
+- **A variable in the process.** Lost on every deploy or crash, and invisible to a second copy of your program.
+- **An in-memory store.** Shared and fast, but every idle session takes RAM until it expires.
+
+## With SSDiskDB {#how}
+
+One hash for each session. Any copy of your application can read it, idle sessions wait on disk, and the expiry removes them.
+
+```mermaid
+flowchart TD
+    U[User message] --> A[Your application]
+    A -->|1. read session, renew expiry| S[(SSDiskDB)]
+    A -->|2. context + message| L[LLM]
+    L -->|3. answer| A
+    A -->|4. save what changed| S
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:session:{sessionId}` | hash | user, goal, scratch notes, turn counter |
+
+Operations: [`hmset`](/docs/commands/hmset/), [`hincrby`](/docs/commands/hincrby/), [`hgetall`](/docs/commands/hgetall/), [`expire`](/docs/commands/expire/), [`del`](/docs/commands/del/).
+
+## Example {#example}
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+HALF_HOUR = 30 * 60_000
+
+def touch(session_id, **changes):
+    key = f"ai:session:{session_id}"
+    if changes:
+        db.hmset(key, changes)
+    turns = db.hincrby(key, "turns", 1)
+    db.expire(key, HALF_HOUR)  # every turn starts the half hour again
+    return turns
+
+touch("s1", user="asha", goal="plan a trip to Hampi")
+touch("s1", budget="20000 INR")
+
+session = db.hgetall("ai:session:s1")
+print(session["goal"], "|", session["budget"], "| turns:", session["turns"])
+print("minutes left:", round(db.ttl("ai:session:s1") / 60_000))
+
+db.delete("ai:session:s1")  # the user signed out
+print("after sign-out:", len(db.hgetall("ai:session:s1")))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const HALF_HOUR = 30 * 60_000;
+
+async function touch(sessionId, changes = {}) {
+  const key = `ai:session:${sessionId}`;
+  if (Object.keys(changes).length) await db.hmset(key, changes);
+  const turns = await db.hincrby(key, "turns", 1);
+  await db.expire(key, HALF_HOUR); // every turn starts the half hour again
+  return turns;
+}
+
+await touch("s1", { user: "asha", goal: "plan a trip to Hampi" });
+await touch("s1", { budget: "20000 INR" });
+
+const session = await db.hgetall("ai:session:s1");
+console.log(session.goal, "|", session.budget, "| turns:", session.turns);
+console.log("minutes left:", Math.round((await db.ttl("ai:session:s1")) / 60_000));
+
+await db.del("ai:session:s1"); // the user signed out
+console.log("after sign-out:", Object.keys(await db.hgetall("ai:session:s1")).length);
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+plan a trip to Hampi | 20000 INR | turns: 2
+minutes left: 30
+after sign-out: 0
+```
+
+## Expiry and persistence {#ttl}
+
+Choose the longest pause you want to forgive: 30 minutes for a support chat, a day for a coding session. The expiry is stored on disk with the data, so a restart does not extend or lose it. Facts worth keeping longer belong in [long-term memory](/docs/ai/memory/long-term/).
+
+## Benefits and limits {#limits}
+
+- **Good:** sessions survive a deploy, and several copies of your application share them.
+- **Limit:** reads cross the network to one server. Inside a single request, keep the session in a variable.
+
+## In production {#production}
+
+- Make session IDs random and long, and check that the session belongs to the signed-in user.
+- Save only what the next turn needs. A big session makes every prompt slower and more expensive.
+- Two requests of one session can run at once. Change single fields with `hset` and `hincrby` instead of writing the whole session back.

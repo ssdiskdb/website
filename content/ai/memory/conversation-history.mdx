@@ -1,0 +1,148 @@
+---
+title: "Persistent AI Conversation History Storage"
+description: "Store chatbot conversation history on disk with SSDiskDB: append messages, load the last ones for the prompt, keep a summary and expire old chats."
+keywords: ["AI conversation storage","chatbot conversation history","persistent chat memory","LLM chat history database"]
+slug: /ai/memory/conversation-history/
+sidebar_label: "Conversation history"
+sidebar_position: 3
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Users expect to close the browser and find their chat again tomorrow.
+
+## The problem {#problem}
+
+A chat must be saved after every message, loaded quickly when the user returns, and cut to size before it goes to the model.
+
+## The usual way {#usual}
+
+- **A table in a relational database.** Works well, and is right if you also query messages by date or join them with other tables.
+- **An in-memory list.** Fast, but thousands of old chats that nobody opens fill the RAM.
+
+## With SSDiskDB {#how}
+
+A list for the messages and a string for the summary of the older ones. Chats that nobody opens cost disk space, not RAM.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as Application
+    participant S as SSDiskDB
+    participant L as LLM
+    U->>A: message
+    A->>S: rpush the user message
+    A->>S: read summary and last 10 messages
+    S-->>A: context
+    A->>L: summary + last messages
+    L-->>A: answer
+    A->>S: rpush the answer, renew expiry
+    A-->>U: answer
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:chat:{chatId}:messages` | list | messages, oldest first |
+| `ai:chat:{chatId}:summary` | string | a summary of the older messages |
+| `ai:user:{userId}:chats` | sorted set | chat IDs by time of the last message |
+
+Operations: [`rpush`](/docs/commands/rpush/), [`lrange`](/docs/commands/lrange/), [`llen`](/docs/commands/llen/), [`zset`](/docs/commands/zset/), [`expire`](/docs/commands/expire/).
+
+## Example {#example}
+
+`ask_model` stands in for your model call, so that the program runs without an account.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import time
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+NINETY_DAYS = 90 * 24 * 3600 * 1000
+
+def ask_model(messages):
+    return f"(answer based on {len(messages)} messages)"
+
+def chat(user, chat_id, text):
+    key = f"ai:chat:{chat_id}:messages"
+    db.rpush(key, {"role": "user", "content": text})
+    context = db.lrange(key, -10, -1)  # the last ten messages
+    summary = db.get(f"ai:chat:{chat_id}:summary")
+    if summary:
+        context.insert(0, {"role": "system", "content": f"Earlier: {summary}"})
+    answer = ask_model(context)
+    db.rpush(key, {"role": "assistant", "content": answer})
+    db.expire(key, NINETY_DAYS)
+    db.zset(f"ai:user:{user}:chats", chat_id, int(time.time() * 1000))
+    return answer
+
+print(chat("asha", "c1", "Hello"))
+print(chat("asha", "c1", "What is a B-tree?"))
+print("stored:", db.llen("ai:chat:c1:messages"))
+print("chats:", ", ".join(db.zrevrange("ai:user:asha:chats", 0, 19)))
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const NINETY_DAYS = 90 * 24 * 3600 * 1000;
+
+async function askModel(messages) {
+  return `(answer based on ${messages.length} messages)`;
+}
+
+async function chat(user, chatId, text) {
+  const key = `ai:chat:${chatId}:messages`;
+  await db.rpush(key, [{ role: "user", content: text }]);
+  const context = await db.lrange(key, -10, -1); // the last ten messages
+  const summary = await db.get(`ai:chat:${chatId}:summary`);
+  if (summary) context.unshift({ role: "system", content: `Earlier: ${summary}` });
+  const answer = await askModel(context);
+  await db.rpush(key, [{ role: "assistant", content: answer }]);
+  await db.expire(key, NINETY_DAYS);
+  await db.zset(`ai:user:${user}:chats`, chatId, Date.now());
+  return answer;
+}
+
+console.log(await chat("asha", "c1", "Hello"));
+console.log(await chat("asha", "c1", "What is a B-tree?"));
+console.log("stored:", await db.llen("ai:chat:c1:messages"));
+console.log("chats:", (await db.zrevrange("ai:user:asha:chats", 0, 19)).join(", "));
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+(answer based on 1 messages)
+(answer based on 3 messages)
+stored: 4
+chats: c1
+```
+
+## Expiry and persistence {#ttl}
+
+Renewing the expiry on every message removes a chat 90 days after its **last** message. Leave the expiry out to keep chats until the user deletes them.
+
+## Benefits and limits {#limits}
+
+- **Good:** history survives restarts, and old chats do not occupy RAM.
+- **Limit:** a list is stored as one record and rewritten on every change. That is fine for hundreds of messages. For very long chats, use one string key for each message, `ai:chat:{chatId}:msg:{000001}`, and read them with [`scan`](/docs/commands/scan/) and a prefix.
+- **Limit:** there is no search inside messages.
+
+## In production {#production}
+
+- Every 20 messages or so, let a model summarize the older ones, save it under `:summary`, and send only the summary and the last messages.
+- Store the model name and token counts with each answer. You will want them for [usage tracking](/docs/ai/infrastructure/token-usage/).
+- If the model call fails, the user message is already saved. Offer "try again" instead of adding it twice.
+- Check that the chat belongs to the user before you read it.

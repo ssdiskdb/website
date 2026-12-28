@@ -1,0 +1,48 @@
+---
+title: "AI Roadmap: Adapters, MCP Server, Vector Search"
+description: "The status of every AI feature in SSDiskDB: what is available, and what is planned, such as framework adapters, an MCP server and vector search."
+keywords: ["SSDiskDB roadmap","LangChain adapter","LangGraph checkpoint adapter","MCP server","vector similarity search"]
+slug: /ai/roadmap/
+sidebar_label: "AI roadmap"
+sidebar_position: 9
+---
+
+There are no dates here, and a plan can change. Nothing marked "planned" can be used today.
+
+| Status | Meaning |
+| --- | --- |
+| ✅ **Available** | In the server or a client today |
+| 📄 **Example** | Tested code in these pages that you copy. Not a package |
+| 🗓️ **Planned** | An idea we want to build. No code exists |
+
+Nothing is **experimental** or **in development** at the moment.
+
+## Building blocks {#available}
+
+| Feature | Status |
+| --- | --- |
+| Expiry on every key, hashes, lists, sorted sets, JSON, streams | ✅ Available |
+| RAM cache over data on disk (LRU or LFU), with a limit | ✅ Available |
+| Job queues, locks, topics, Pub/Sub, rate limits | ✅ Available in server [1.0](/docs/ssdiskdb-1-0/) |
+
+## AI features {#planned}
+
+| Feature | Status | Until then |
+| --- | --- | --- |
+| Official LangChain adapter | 🗓️ Planned | 📄 [Example adapter](/docs/ai/integrations/langchain/) |
+| Official LangGraph checkpoint adapter | 🗓️ Planned | 📄 [Example checkpointer](/docs/ai/integrations/langgraph/) |
+| Official CrewAI adapter | 🗓️ Planned | 📄 [Example persistence class](/docs/ai/integrations/crewai/) |
+| Python utilities for AI (caches, memory, history) | 🗓️ Planned | 📄 Code on the [memory](/docs/ai/memory/long-term/) and [caching](/docs/ai/caching/responses/) pages |
+| MCP server | 🗓️ Planned | 📄 [Write a small one](/docs/ai/integrations/mcp/) |
+| Semantic response caching (similar questions) | 🗓️ Planned, needs vector search | [Exact caching](/docs/ai/caching/responses/) |
+| Vector indexing and similarity search | 🗓️ Planned | A [vector database](/docs/ai/architecture/#ecosystem) beside SSDiskDB |
+| Rules for the life of AI memories (merge, summarize, forget) | 🗓️ Planned | [Expiry and importance](/docs/ai/memory/long-term/) in your code |
+| Views of agent workflows in the dashboard | 🗓️ Planned | The [event stream](/docs/ai/agents/state/) and the [Keys page](/docs/dashboard/) |
+| Hybrid cache with more control for each kind of data | 🗓️ Planned | The RAM cache for the whole server |
+| Benchmarks of AI workloads | 🗓️ Planned | [General benchmarks](/docs/architecture/benchmarks/) |
+
+The roadmap of the database itself, such as clusters, is on the [main roadmap](/roadmap/).
+
+## Tell us what you need {#feedback}
+
+[Open an issue](https://github.com/manojgowdain/ssdiskdb/issues) and describe what you build. Real use cases decide what comes first.

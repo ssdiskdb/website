@@ -1,0 +1,135 @@
+---
+title: "LLM Token Usage Tracking and Quotas"
+description: "Track LLM token usage for each user and model with SSDiskDB counters, enforce a monthly quota without races, and report what every customer used."
+keywords: ["token usage tracking","LLM quota","AI cost tracking","AI infrastructure database"]
+slug: /ai/infrastructure/token-usage/
+sidebar_label: "Token usage tracking"
+sidebar_position: 2
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+You pay for tokens. You need to know who used them, and stop at a limit.
+
+## The problem {#problem}
+
+Usage arrives from many workers at once, after every answer. Reading a number, adding and writing it back loses updates.
+
+## The usual way {#usual}
+
+One database row for each call, summed at the end of the month. Exact, but too slow to ask before every request.
+
+## With SSDiskDB {#how}
+
+A hash for each user and month. [`hincrby`](/docs/commands/hincrby/) adds inside the database, so no update is lost.
+
+```mermaid
+sequenceDiagram
+    participant A as Application
+    participant S as SSDiskDB
+    participant L as LLM
+    A->>S: tokens used this month?
+    S-->>A: 41,200 of 50,000
+    A->>L: request
+    L-->>A: answer + real token counts
+    A->>S: hincrby input, output, total
+```
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `ai:usage:{userId}:{yyyy-mm}` | hash | total, and tokens for each model and direction |
+
+Operations: [`hincrby`](/docs/commands/hincrby/), [`hget`](/docs/commands/hget/), [`hgetall`](/docs/commands/hgetall/), [`atomic`](/docs/commands/atomic/).
+
+## Example {#example}
+
+`atomic` adds all three counters together. The marker for the request ID makes a repeated report count once.
+
+<Tabs groupId="language" queryString="lang">
+<TabItem value="python" label="Python">
+
+```python runnable
+import os
+import ssdiskdb
+
+db = ssdiskdb.connect(os.environ["SSDISKDB_URL"])
+QUOTA = 5_000
+
+def record(user, month, request_id, model, tokens_in, tokens_out):
+    usage, seen = f"ai:usage:{user}:{month}", f"ai:usage:seen:{request_id}"
+    return db.atomic([
+        {"type": "set", "key": seen, "value": 1, "ttl_ms": 24 * 3600 * 1000},
+        {"type": "hincrby", "key": usage, "field": f"{model}:in", "by": tokens_in},
+        {"type": "hincrby", "key": usage, "field": f"{model}:out", "by": tokens_out},
+        {"type": "hincrby", "key": usage, "field": "total", "by": tokens_in + tokens_out},
+    ], checks=[{"key": seen, "exists": False}]).ok
+
+def may_call(user, month):
+    return (db.hget(f"ai:usage:{user}:{month}", "total") or 0) < QUOTA
+
+record("asha", "2027-01", "req-1", "small", 1200, 300)
+record("asha", "2027-01", "req-1", "small", 1200, 300)  # reported twice: ignored
+print("total:", db.hget("ai:usage:asha:2027-01", "total"), "| may call:", "yes" if may_call("asha", "2027-01") else "no")
+record("asha", "2027-01", "req-2", "big", 3000, 900)
+print("total:", db.hget("ai:usage:asha:2027-01", "total"), "| may call:", "yes" if may_call("asha", "2027-01") else "no")
+db.close()
+```
+
+</TabItem>
+<TabItem value="node" label="TypeScript / JavaScript">
+
+```js runnable
+import { connect } from "@manojgowdain/ssdiskdb";
+
+const db = await connect(process.env.SSDISKDB_URL);
+const QUOTA = 5_000;
+
+async function record(user, month, requestId, model, tokensIn, tokensOut) {
+  const usage = `ai:usage:${user}:${month}`, seen = `ai:usage:seen:${requestId}`;
+  const { ok } = await db.atomic({
+    checks: [{ key: seen, exists: false }],
+    operations: [
+      { type: "set", key: seen, value: 1, ttl: 24 * 3600 * 1000 },
+      { type: "hincrby", key: usage, field: `${model}:in`, by: tokensIn },
+      { type: "hincrby", key: usage, field: `${model}:out`, by: tokensOut },
+      { type: "hincrby", key: usage, field: "total", by: tokensIn + tokensOut }
+    ]
+  });
+  return ok;
+}
+
+const total = async (user, month) => (await db.hget(`ai:usage:${user}:${month}`, "total")) ?? 0;
+const mayCall = async (user, month) => (await total(user, month)) < QUOTA;
+
+await record("asha", "2027-01", "req-1", "small", 1200, 300);
+await record("asha", "2027-01", "req-1", "small", 1200, 300); // reported twice: ignored
+console.log("total:", await total("asha", "2027-01"), "| may call:", (await mayCall("asha", "2027-01")) ? "yes" : "no");
+await record("asha", "2027-01", "req-2", "big", 3000, 900);
+console.log("total:", await total("asha", "2027-01"), "| may call:", (await mayCall("asha", "2027-01")) ? "yes" : "no");
+await db.close();
+```
+
+</TabItem>
+</Tabs>
+
+```text output
+total: 1500 | may call: yes
+total: 5400 | may call: no
+```
+
+## Expiry and persistence {#ttl}
+
+The month is in the key, so each month starts at zero without a job that resets it. Keep old months as long as you need them for invoices.
+
+## Benefits and limits {#limits}
+
+- **Good:** exact sums with many workers, and one small read before each call.
+- **Limit:** the quota is soft. Requests that already run when the limit is reached still finish, as above: 5,400 of 5,000. For a hard limit, reserve the estimate first and correct it afterwards.
+- **Limit:** counters are not accounting. Keep the provider's records or a relational table as the proof for invoices.
+
+## In production {#production}
+
+- Store tokens, not money. Prices change; tokens do not.
+- Record failed and cancelled calls too, if the provider charges for them.
+- For a list of the biggest users, also add to a sorted set with [`zincrby`](/docs/commands/zincrby/).

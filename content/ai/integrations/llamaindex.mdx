@@ -1,0 +1,71 @@
+---
+title: "LlamaIndex Ingestion Cache with SSDiskDB"
+description: "Use SSDiskDB as the LlamaIndex ingestion cache through its Redis key-value store: unchanged documents are not split or embedded again."
+keywords: ["LlamaIndex cache","LlamaIndex ingestion pipeline","RAG caching database","LlamaIndex Redis alternative"]
+slug: /ai/integrations/llamaindex/
+sidebar_label: "LlamaIndex"
+sidebar_position: 4
+---
+
+**Kind:** through a Redis library. Tested with `llama-index-core` 0.14 and `llama-index-storage-kvstore-redis` 0.7.
+
+LlamaIndex can remember the result of each step of an ingestion pipeline. Its Redis key-value store uses plain hash commands, which SSDiskDB supports, so you only change the address.
+
+```mermaid
+flowchart LR
+    D[Documents] --> P[Ingestion pipeline]
+    P -->|same input as before?| C[(SSDiskDB)]
+    P -->|only new input| E[Split and embed]
+    E --> C
+    P --> V[(Vector database)]
+```
+
+## Ingestion cache {#ingestion}
+
+```bash
+pip install llama-index-core llama-index-storage-kvstore-redis
+```
+
+```python framework
+import os
+
+from llama_index.core.ingestion import IngestionCache, IngestionPipeline
+from llama_index.core.schema import Document, TransformComponent
+from llama_index.storage.kvstore.redis import RedisKVStore
+from redis import Redis
+from redis.asyncio import Redis as AsyncRedis
+
+work = 0
+
+class SlowStep(TransformComponent):  # stands in for your splitter and embedding model
+    def __call__(self, nodes, **kwargs):
+        global work
+        work += len(nodes)
+        return nodes
+
+def ingest(texts):
+    url = os.environ["REDIS_URL"]  # redis://my-app:<api-key>@localhost:6379
+    store = RedisKVStore(redis_client=Redis.from_url(url), async_redis_client=AsyncRedis.from_url(url))
+    pipeline = IngestionPipeline(
+        transformations=[SlowStep()],
+        cache=IngestionCache(cache=store, collection="ai:llamaindex:ingestion"))
+    return pipeline.run(documents=[Document(text=text, id_=text) for text in texts])
+
+ingest(["one", "two"])
+ingest(["one", "two"])
+print("documents processed:", work)
+```
+
+```text output
+documents processed: 2
+```
+
+## Retrieval cache {#retrieval}
+
+LlamaIndex has no cache for query results. Put your own in front of the query engine: [retrieval caching](/docs/ai/rag/retrieval-caching/) has the code and explains how to invalidate it.
+
+## Limits {#limits}
+
+- The pipeline caches a **whole batch** of documents. If one of them changes, the batch is processed again. Run it for each document, or use an [embedding cache](/docs/ai/caching/embeddings/).
+- The cache has no expiry. Delete the key `ai:llamaindex:ingestion` to empty it.
+- The Redis **vector store** of LlamaIndex needs RediSearch and does not work with SSDiskDB. Use another vector database.
