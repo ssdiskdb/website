@@ -133,6 +133,40 @@ Things to know:
 - Methods that return one value return `ErrNotFound` when it is missing. `MGet` and `HMGet` put `nil` in its place.
 - `Flush` and `FlushAll` delete your server ID's namespace only.
 
+## Queues, topics, locks and messages {#queues}
+
+These need a [1.0 server](/docs/ssdiskdb-1-0/).
+
+```go
+// A job queue: a nil error completes the job, an error fails the attempt
+emails := db.Queue("emails")
+_, err = emails.Add(ctx, map[string]any{"to": "asha"}, ssdiskdb.QueueAddOptions{Attempts: 3, JobID: "welcome-asha"})
+worker := emails.Process(ctx, func(ctx context.Context, job ssdiskdb.Job) (any, error) {
+	fmt.Println(job.Data)
+	return nil, nil
+}, ssdiskdb.ProcessOptions{Concurrency: 4})
+worker.Stop() // when your program ends: finishes the work in hand
+
+// An event topic: every group gets every event
+orders := db.Topic("orders")
+_, err = orders.Group("billing").Create(ctx, "$") // "$": only new events, "0-0": all
+_, err = orders.Publish(ctx, map[string]any{"id": 1})
+entries, err := orders.Group("billing").Read(ctx, "worker-1", 10, time.Second)
+
+// A lock, renewed until the function returns; ErrLockTaken if it stays taken for 5 seconds
+err = db.WithLock(ctx, "invoice-42", 5*time.Second, ssdiskdb.LockOptions{}, func(ctx context.Context, lease ssdiskdb.Lease) error {
+	fmt.Println(lease.Token) // a fencing token: higher for every new holder
+	return nil
+})
+
+leader := db.ElectLeader(ctx, "scheduler", "worker-1", 15*time.Second) // leader.IsLeader()
+err = leader.Stop(ctx)                                                 // steps down
+
+receivers, err := db.Publish(ctx, "news.sport", []byte("goal"))
+```
+
+`Group.Consume` runs a handler for each event, and `Request` waits for one reply. This client can publish but not subscribe: subscribe with the Node.js client, a Redis library or `GET /v1/subscribe`.
+
 ## Errors {#errors}
 
 | Error | Meaning |

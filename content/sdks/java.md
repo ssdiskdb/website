@@ -119,6 +119,7 @@ Things to know:
 - `ttl` returns `SSDiskDB.NO_EXPIRY` for a key that never expires.
 - `mset`, `mget`, `mdelete`, `batch`, `cas` and the keys of `atomic` work on string keys (and hash fields in `atomic`), not on lists, sets and so on.
 - `MULTI`/`EXEC` is not available to remote clients. Use `atomic`.
+- Job queues, topics, locks, leader election and Pub/Sub are not in this client yet. The [HTTP API](/docs/rest-api/) and the other clients have them.
 - `flush` and `flushall` delete your namespace only.
 
 ## Errors {#errors}

@@ -111,6 +111,36 @@ Things to know:
 - A stored `None` and a missing key both read as `None`; `exists()` tells them apart.
 - `flush()` and `flushall()` delete your server ID's namespace only.
 
+## Queues, topics, locks and messages {#queues}
+
+These need a [1.0 server](/docs/ssdiskdb-1-0/). Times are milliseconds.
+
+```python
+# A job queue: a returned value completes the job, an exception fails the attempt
+emails = db.queue("emails")
+emails.add({"to": "asha"}, attempts=3, job_id="welcome-asha")  # an ID that exists adds nothing
+worker = emails.process(lambda job: print(job["data"]["to"]), concurrency=4)
+worker.stop()                                   # when your program ends: finishes the work in hand
+
+# An event topic: every group gets every event
+orders = db.topic("orders")
+billing = orders.group("billing").consume(lambda entry: print(entry))
+orders.publish({"id": 1})
+billing.stop()
+
+# A lock, renewed until the block ends; LockTaken if it stays taken for `wait`
+with db.with_lock("invoice-42", wait=5_000) as lease:
+    print(lease["token"])                       # a fencing token: higher for every new holder
+
+leader = db.elect_leader("scheduler")           # leader.is_leader; leader.stop() steps down
+
+db.publish("news.sport", "goal")                # how many subscribers received it
+```
+
+`process`, `consume` and `elect_leader` work in background threads. `request(subject, message)` waits for one reply. This client can publish but not subscribe: subscribe with the Node.js client, a Redis library or `GET /v1/subscribe`.
+
+With `AsyncSSDiskDB`, `publish` and `request` are coroutines. `queue`, `topic`, `lock`, `with_lock` and `elect_leader` return the same blocking objects as the synchronous client: call their methods with `asyncio.to_thread`.
+
 ## asyncio {#asyncio}
 
 ```python
@@ -148,7 +178,7 @@ import redis
 r = redis.Redis.from_url("redis://my-app:<api-key>@localhost:6379", decode_responses=True)
 ```
 
-Choose this client for typed values (numbers and dicts come back as such), gRPC, and HTTPS through proxies. Choose redis-py for pub/sub, blocking commands such as `blpop`, and code that already uses it. redis-py's `Lock` does not work, because SSDiskDB has no Lua scripts. See [Redis compatibility](/docs/resp/).
+Choose this client for typed values (numbers and dicts come back as such), gRPC, and HTTPS through proxies. Choose redis-py to subscribe to channels, for blocking commands such as `blpop`, and code that already uses it. redis-py's `Lock` does not work, because SSDiskDB has no Lua scripts. See [Redis compatibility](/docs/resp/).
 
 ## Related documentation {#related}
 

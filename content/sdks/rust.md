@@ -130,6 +130,45 @@ Things to know:
 - `MULTI`/`EXEC` is not available to remote clients. Use `atomic`.
 - `flush` and `flushall` delete your namespace only.
 
+## Queues, topics, locks and messages {#queues}
+
+These need a [1.0 server](/docs/ssdiskdb-1-0/).
+
+```rust
+use ssdiskdb::{Client, Process, QueueAdd};
+use std::time::Duration;
+
+// A job queue: Ok completes the job, Err fails the attempt
+let emails = db.queue("emails");
+emails.add("asha", QueueAdd::new().attempts(3).job_id("welcome-asha")).await?;
+let worker = emails.process(
+    |job| async move {
+        println!("{:?}", job.data);
+        Ok(None) // or Some(result)
+    },
+    Process { concurrency: 4, ..Process::default() },
+);
+worker.stop().await; // when your program ends: finishes the work in hand
+
+// An event topic: every group gets every event
+let orders = db.topic("orders");
+let billing = orders.group("billing");
+billing.create("$").await?; // "$": only new events, "0-0": all
+orders.publish([("id", 1)]).await?;
+let entries = billing.read("worker-1", 10, Some(Duration::from_secs(1))).await?;
+
+// A lock for 30 seconds, renewed until the work ends; waits up to 5 seconds for it
+let (ttl, wait) = (Duration::from_secs(30), Duration::from_secs(5));
+let token = db.with_lock("invoice-42", ttl, wait, |lease| async move { lease.token }).await?;
+
+let leader = db.elect_leader("scheduler", "worker-1", Duration::from_secs(15)).await; // leader.is_leader()
+leader.stop().await?; // steps down
+
+let receivers = db.publish("news.sport", "goal").await?;
+```
+
+`TopicGroup::consume` runs a handler for each event, and `request` waits for one reply. This client can publish but not subscribe: subscribe with the Node.js client, a Redis library or `GET /v1/subscribe`.
+
 ## Errors {#errors}
 
 | Error | Meaning |
